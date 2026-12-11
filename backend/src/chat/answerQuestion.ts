@@ -1,4 +1,6 @@
-// POST /chat orchestration: search -> confidence gate -> prompt -> generate -> validate -> ground -> save.
+// POST /chat orchestration: search -> confidence gate -> prompt (fresh nonce + canary) -> generate ->
+// output guard (prompt leak, length) -> validate -> URLs only from cited chunks -> plain text ->
+// re-validate -> ground -> save.
 // Every "not sure" path ends in NOT_FOUND_ANSWER with no citations. Citations are built from OUR
 // search results; the model's text only decides WHICH of them it cited.
 // Logs: counts, reason codes and ms only. Never the question, the answer or chunk text.
@@ -11,6 +13,7 @@ import type { AnswerGenerator } from "../services/generation.js";
 import { validateAnswer } from "./citations.js";
 import { isConfident } from "./confidence.js";
 import { numbersAreGrounded } from "./grounding.js";
+import { isTooLong, leaksPrompt, toPlainText, unlistedUrls } from "./outputGuard.js";
 import { NOT_FOUND_ANSWER, buildPrompt } from "./prompt.js";
 import { bestSnippet } from "./snippet.js";
 
@@ -20,7 +23,15 @@ export interface ChatAnswer {
   citations: ChatCitation[];
 }
 
-type NotFoundReason = "no_results" | "weak_evidence" | "no_valid_citation" | "ungrounded_number" | "cited_document_gone";
+type NotFoundReason =
+  | "no_results"
+  | "weak_evidence"
+  | "prompt_leak"
+  | "too_long"
+  | "no_valid_citation"
+  | "unlisted_url"
+  | "ungrounded_number"
+  | "cited_document_gone";
 
 /** Every field from our search result; the answer only chooses which piece of the chunk is the snippet. */
 function toCitation(n: number, r: SearchResult, answer: string): ChatCitation {
@@ -32,6 +43,12 @@ function toCitation(n: number, r: SearchResult, answer: string): ChatCitation {
     page: r.page,
     snippet: bestSnippet(r.content, r.kind, answer),
   };
+}
+
+function sourceAt(results: readonly SearchResult[], n: number): SearchResult {
+  const r = results[n - 1];
+  if (!r) throw new Error("validateAnswer let through a number outside the sources"); // unreachable
+  return r;
 }
 
 export async function answerQuestion(
@@ -54,16 +71,21 @@ export async function answerQuestion(
   if (!isConfident(results)) return notFound("weak_evidence");
 
   // AnswerServiceError propagates: the route turns it into 503 and nothing is saved.
-  const { prompt } = buildPrompt(question, results);
-  const text = await deps.generator.generateAnswer(prompt);
+  const { prompt, secrets } = buildPrompt(question, results);
+  const raw = await deps.generator.generateAnswer(prompt);
 
+  // A compromised model's output: drop it whole, never repair it. Raw text is never logged.
+  if (leaksPrompt(raw, prompt.system, secrets)) return notFound("prompt_leak");
+  if (isTooLong(raw)) return notFound("too_long");
+  const rawCheck = validateAnswer(raw, results.length);
+  if (!rawCheck.found) return notFound("no_valid_citation");
+  // On the RAW text, before links are reduced to their labels, so a hidden target is still seen.
+  if (unlistedUrls(raw, rawCheck.cited.map((n) => sourceAt(results, n).content)).length > 0) return notFound("unlisted_url");
+
+  const text = toPlainText(raw);
   const check = validateAnswer(text, results.length);
   if (!check.found) return notFound("no_valid_citation");
-  const cited = check.cited.map((n) => {
-    const r = results[n - 1];
-    if (!r) throw new Error("validateAnswer let through a number outside the sources"); // unreachable
-    return { n, r };
-  });
+  const cited = check.cited.map((n) => ({ n, r: sourceAt(results, n) }));
   if (!numbersAreGrounded(text, cited.map(({ r }) => r.content), question)) return notFound("ungrounded_number");
 
   const citations = cited.map(({ n, r }) => toCitation(n, r, text));
