@@ -1,10 +1,17 @@
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const pool = createPool(config.databaseUrl);
+
+  const migrations = await runMigrations(pool);
+  console.log(
+    `[migrate] applied ${migrations.applied.length} (${migrations.applied.join(", ") || "none"}), ` +
+      `${migrations.skipped.length} already applied, 0 pending`,
+  );
 
   const app = createApp(pool);
   const server = app.listen(config.port, () => {
