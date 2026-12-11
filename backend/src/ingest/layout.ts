@@ -111,8 +111,17 @@ export function layoutPage(
     }
     let j = i;
     while (j < lines.length && inRun(j)) j++;
-    for (const piece of splitRun(lines.slice(i, j))) {
-      const table = piece.bands ? asTable(piece.lines, piece.bands, pendingText) : null;
+    const pieces = splitRun(lines.slice(i, j));
+    const lastPiece = pieces[pieces.length - 1];
+    const tail = lastPiece?.bands ? tailLines(lines, j, lastPiece.bands) : [];
+    for (const piece of pieces) {
+      let table = piece.bands ? asTable(piece === lastPiece ? [...piece.lines, ...tail] : piece.lines, piece.bands, pendingText) : null;
+      let tailIsProse = false;
+      if (piece === lastPiece && tail.length > 0 && !table?.info.keyed) {
+        // only a keyed table takes the lines under its last row; any other keeps them as prose
+        table = piece.bands ? asTable(piece.lines, piece.bands, pendingText) : null;
+        tailIsProse = true;
+      }
       if (table) {
         pendingText.splice(pendingText.length - table.claimedAbove);
         flushText();
@@ -123,8 +132,9 @@ export function layoutPage(
       } else {
         pendingText.push(...piece.lines);
       }
+      if (tailIsProse) pendingText.push(...tail);
     }
-    i = j;
+    i = j + tail.length;
   }
   flushText();
 
@@ -640,6 +650,25 @@ function claimHeaderAbove(
     top = line;
   }
   return { claimed: claimed.reverse(), top };
+}
+
+/**
+ * Up to 3 one-cell lines right under a run (no paragraph break) that sit in a later column of its last row
+ * and align with its columns: the rest of the last row's wrapped cell (top-aligned cells continue below the
+ * key). Only a keyed table takes them (see layoutPage). O(1).
+ */
+function tailLines(lines: Line[], end: number, bands: Column[]): Line[] {
+  const lastRow = lines[end - 1];
+  const firstCellX = lastRow?.cells[0]?.x ?? 0;
+  const tail: Line[] = [];
+  for (let k = end; k < lines.length && tail.length < MAX_CONTINUATION_LINES; k++) {
+    const line = lines[k];
+    const prev = lines[k - 1];
+    if (!line || !prev || line.cells.length !== 1 || (line.cells[0]?.x ?? 0) <= firstCellX + ALIGN_TOLERANCE) break;
+    if (isParagraphBreak(prev, line) || !isAligned(bands, line)) break;
+    tail.push(line);
+  }
+  return tail;
 }
 
 // ---------- keyed tables ----------

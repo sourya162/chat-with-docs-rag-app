@@ -562,7 +562,7 @@ export const TOP_ALIGNED_HEADER = ["No.", "Task", "Notes"];
 export function topAlignedRows(): string[][] {
   return Array.from({ length: 8 }, (_, i) => {
     const n = i + 1;
-    const notes = n % 2 ? [`Check the inputs of step ${n}`, "and record each result", "in the shared log"] : [`Review step ${n}`];
+    const notes = n % 2 || n === 8 ? [`Check the inputs of step ${n}`, "and record each result", "in the shared log"] : [`Review step ${n}`];
     return [String(n), `Task ${n}`, ...notes];
   });
 }

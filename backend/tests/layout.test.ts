@@ -216,7 +216,7 @@ describe("keyed tables (first column 1, 2, 3, ...)", () => {
     expect(found[0]?.rows.slice(1)).toEqual(keyedRows().slice(KEYED_PAGE1_ROWS).map(keyedRowCells));
   });
 
-  it("top-aligned wrapped cells (continuation lines below the key, 2 in a row) join the row above", async () => {
+  it("top-aligned wrapped cells (continuation lines below the key, 2 in a row) join the row above, the last row's too", async () => {
     const [page] = await pagesOf(await topAlignedKeyedPdf());
     const found = tables(page ?? []);
     expect(found).toHaveLength(1);
@@ -313,6 +313,30 @@ describe("keyed tables (first column 1, 2, 3, ...)", () => {
 
   it("repeated ids (A100, A100, A100) are no keys", () => {
     expect(tables(itemsToBlocks(labelTable(["A100", "A100", "A100", "A100"])))[0]?.rows).toHaveLength(5);
+  });
+
+  it("an unkeyed table keeps an indented line right under its last row as prose", () => {
+    const items = [
+      ...at(620, [[57, "Item"], [200, "Now"], [300, "Before"]]),
+      ...at(600, [[57, "Alpha"], [200, "1.5"], [300, "2.5"]]),
+      ...at(586, [[57, "Beta"], [200, "4.5"], [300, "5.5"]]),
+      ...at(572, [[57, "Gamma"], [200, "7.5"], [300, "8.5"]]),
+      ...at(560, [[300, "draft"]]),
+    ];
+    const blocks = itemsToBlocks(items);
+    expect(tables(blocks)[0]?.rows).toEqual([["Alpha", "1.5", "2.5"], ["Beta", "4.5", "5.5"], ["Gamma", "7.5", "8.5"]]);
+    expect(text(blocks)).toContain("draft");
+  });
+
+  it.each([
+    ["in the first column (short enough to align with it)", [57, "Note"], 552],
+    ["after a paragraph break", [320, "see the appendix"], 540],
+  ] as const)("a line under a keyed table's last row %s stays prose", (_, [x, str], y) => {
+    // last row at 564: 552 is 12 pt below (no paragraph break), 540 is 24 pt below (a paragraph break)
+    const items = [...at(620, [[57, "No."], [120, "Topic"], [320, "Result"], [500, "Ref"]]), ...keyRow(600, 1), ...keyRow(582, 2), ...keyRow(564, 3), ...at(y, [[x, str]])];
+    const blocks = itemsToBlocks(items);
+    expect(tables(blocks)[0]?.rows).toEqual([1, 2, 3].map((n) => [String(n), `Topic ${n}`, `Result ${n}`, "R"]));
+    expect(text(blocks)).toContain(str);
   });
 
   it("justified prose split into 2 cells by wide word gaps, around full-width one-cell lines, keeps its reading order (lines straddling the gutter are never rows)", () => {
@@ -651,7 +675,7 @@ describe("adversarial layout", () => {
     expect(text(result.blocks)).toContain("below");
   });
 
-  it("a keyed table of 6,000 rows (19,800 items, every row with a wrapped fragment): layout finishes within 5 s (worker-enforced), every row but the last whole", { timeout: 15_000 }, async () => {
+  it("a keyed table of 6,000 rows (19,800 items, every row with a wrapped fragment): layout finishes within 5 s (worker-enforced), every row whole", { timeout: 15_000 }, async () => {
     const items: PositionedText[] = [];
     const rows = 6_600;
     items.push({ str: "No.", x: 57, y: 200_000, width: 18, height: 12 }, { str: "Topic", x: 120, y: 200_000, width: 30, height: 12 });
@@ -665,8 +689,7 @@ describe("adversarial layout", () => {
     const found = tables(result.blocks);
     expect(found).toHaveLength(1);
     expect(found[0]?.rows).toHaveLength(rows);
-    expect(found[0]?.rows[rows - 2]).toEqual([String(rows - 1), `T${rows - 1} more${rows - 1}`]);
-    // known limit: the LAST row's continuation line below the key is outside the run (text kept, as prose)
+    expect(found[0]?.rows[rows - 1]).toEqual([String(rows), `T${rows} more${rows}`]);
   });
 
   it("a page over the item cap is refused before layout", { timeout: 10_000 }, async () => {
