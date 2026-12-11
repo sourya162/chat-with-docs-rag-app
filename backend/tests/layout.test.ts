@@ -355,6 +355,49 @@ describe("a table continued on the next page", () => {
     expect(afterProse.carry).toBeUndefined();
   });
 
+  const keyedCarry: TableCarry = { header: ["No.", "Topic", "Result", "Ref"], caption: "Carried", lastKey: "3" };
+
+  it("a header-less table after an UNKEYED table inherits nothing (same column count, numeric first row)", () => {
+    const carry: TableCarry = { header: ["Region", "Q1", "Q2", "Q3"], caption: "Carried" };
+    const items = [
+      ...at(600, [[57, "Alpha"], [200, "1.5"], [300, "2.5"], [400, "3.5"]]),
+      ...at(586, [[57, "Beta"], [200, "4.5"], [300, "5.5"], [400, "6.5"]]),
+      ...at(572, [[57, "Gamma"], [200, "7.5"], [300, "8.5"], [400, "9.5"]]),
+    ];
+    const found = tables(layoutPage(items, undefined, carry).blocks);
+    expect(found[0]?.header).toEqual(["", "", "", ""]);
+    expect(found[0]?.caption).toBeUndefined();
+  });
+
+  it("an id-keyed table (P004, P005, ...) after an integer-keyed one inherits nothing", () => {
+    const items = [4, 5, 6].flatMap((n, r) => at(600 - r * 18, [[57, `P00${n}`], [120, `Topic ${n}`], [320, `Result ${n}`], [500, "R"]]));
+    const found = tables(layoutPage(items, undefined, keyedCarry).blocks);
+    expect(found[0]?.header).toEqual(["", "", "", ""]);
+    expect(found[0]?.caption).toBeUndefined();
+  });
+
+  it("a keyed table continuing the numbering but with a blank-corner header keeps that header and inherits nothing", () => {
+    const items = [...at(620, [[120, "Area"], [320, "Outcome"], [500, "Code"]]), ...keyRow(600, 4), ...keyRow(582, 5), ...keyRow(564, 6)];
+    const found = tables(layoutPage(items, undefined, keyedCarry).blocks);
+    expect(found[0]?.header).toEqual(["", "Area", "Outcome", "Code"]);
+    expect(found[0]?.caption).toBeUndefined();
+    expect(found[0]?.rows).toHaveLength(3);
+  });
+
+  it("an unkeyed table repeating the previous header exactly gets the caption (header kept once)", () => {
+    const carry: TableCarry = { header: ["Item", "Now", "Before"], caption: "Carried" };
+    const items = [
+      ...at(620, [[57, "Item"], [200, "Now"], [300, "Before"]]),
+      ...at(600, [[57, "Alpha"], [200, "1.5"], [300, "2.5"]]),
+      ...at(586, [[57, "Beta"], [200, "4.5"], [300, "5.5"]]),
+      ...at(572, [[57, "Gamma"], [200, "7.5"], [300, "8.5"]]),
+    ];
+    const found = tables(layoutPage(items, undefined, carry).blocks);
+    expect(found[0]?.header).toEqual(["Item", "Now", "Before"]);
+    expect(found[0]?.caption).toBe("Carried");
+    expect(found[0]?.rows).toHaveLength(3);
+  });
+
   it("every chunk of the table, on both pages, starts with the caption and the header", async () => {
     const tok = await loadBgeTokenizer();
     const pages = await pagesOf(await keyedTablePdf("repeat"));

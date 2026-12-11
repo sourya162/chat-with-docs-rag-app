@@ -67,7 +67,7 @@ export interface PageContext {
 export interface TableCarry {
   header: string[];
   caption?: string;
-  /** last key, if the table is keyed */
+  /** last key, if the table is keyed (only an integer one lets a header-less table inherit) */
   lastKey?: string;
 }
 
@@ -76,12 +76,14 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
 }
 
 /**
- * One page. `carry` = the previous page's carry. Its last table is continued here if this page STARTS with a
- * table (nothing but furniture above it) with the same number of columns (and a first key after the last
- * one) that has no header of its own: none, the same header repeated (kept once, as the header, never as a
- * row), or only keyless lines (a cell cut off by the page break: data rows). It then gets the previous
- * header and caption, so every piece of it says what it is. The returned carry is set if the page ENDS with
- * a table.
+ * One page. `carry` = the previous page's carry, used only if this page STARTS with a table (nothing but
+ * furniture above it):
+ *  - the same header repeated exactly: kept once (as the header, never as a row), and it gets the caption;
+ *  - else only between two tables keyed 1, 2, 3 (both pages), the new one's first key after the last one,
+ *    same number of columns: with no header, or only keyless lines (a cell cut off by the page break: data
+ *    rows), it gets the previous header and caption.
+ * Anything else inherits nothing: a missed continuation is better than a wrong header. The returned carry
+ * is set if the page ENDS with a table.
  */
 export function layoutPage(
   items: PositionedText[],
@@ -145,14 +147,20 @@ const sameCells = (a: string[], b: string[]): boolean =>
 
 function continueTable(block: Extract<Block, { kind: "table" }>, info: TableInfo, carry: TableCarry): void {
   if (block.header.length !== carry.header.length) return;
+  if (sameCells(block.header, carry.header)) {
+    // the header repeated: it can't be wrong, so only the caption is missing
+    if (!block.caption && carry.caption) block.caption = carry.caption;
+    return;
+  }
   const firstKey = intKey(info.firstKey ?? "");
   const lastKey = intKey(carry.lastKey ?? "");
-  if (firstKey !== null && lastKey !== null && firstKey <= lastKey) return; // numbering restarts: a new table
-  const repeated = sameCells(block.header, carry.header);
+  // first/last keys are set only for keyed tables: two integer keys mean both pages are keyed 1, 2, 3
+  if (firstKey === null || lastKey === null || firstKey <= lastKey) return;
   const none = block.header.every((c) => c === "");
-  const cutOff = info.keyed && info.headerRows.length > 0 && info.headerRows.every((r) => (r[0] ?? "") === "");
-  if (!repeated && !none && !cutOff) return; // a header of its own: a new table
-  if (cutOff && !repeated) block.rows.unshift(block.header); // lines of the previous page's last row: data
+  // cut-off lines fill only some columns; a header with a blank corner fills all the others
+  const cutOff = info.headerRows.length > 0 && block.header[0] === "" && block.header.slice(1).some((c) => c === "");
+  if (!none && !cutOff) return; // a header of its own: a new table
+  if (cutOff) block.rows.unshift(block.header); // lines of the previous page's last row: data
   block.header = [...carry.header];
   if (!block.caption && carry.caption) block.caption = carry.caption;
 }
