@@ -1,7 +1,9 @@
 # How env reaches the containers:
-#   backend: `env_file: .env` injects every variable from .env into the container.
-#   compose: also reads .env automatically for ${...} interpolation in THIS file (only BACKEND_PORT).
-#   db:      literal, local-only credentials below. It never sees .env (no Gemini key, no JWT secret).
+#   backend:  `env_file: .env` injects every variable from .env into the container at RUN time (never at build).
+#   compose:  also reads .env automatically for ${...} interpolation in THIS file (only BACKEND_PORT).
+#   db:       literal, local-only credentials below. It never sees .env (no Gemini key, no JWT secret).
+#   frontend: no env_file. Its only setting, BACKEND_URL, is a build arg (not a secret).
+# Every published port is bound to 127.0.0.1: nothing is reachable from other machines.
 services:
   db:
     image: pgvector/pgvector:0.8.0-pg16
@@ -31,6 +33,32 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # No curl in the image: Node's fetch. /health = 200 only if the db answers.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.BACKEND_PORT + '/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: "http://backend:${BACKEND_PORT:-4000}"   # read by `next build`, baked into the rewrite
+    ports:
+      - "127.0.0.1:3000:3000"   # host-only
+    depends_on:
+      backend:
+        condition: service_healthy
+    # Goes through the /api rewrite, so "healthy" means frontend -> backend -> db all answer.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
     restart: unless-stopped
 
 volumes:

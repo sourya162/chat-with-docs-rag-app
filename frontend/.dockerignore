@@ -1,0 +1,13 @@
+.env*
+*.pem
+node_modules
+.next
+.next-proxycheck
+out
+uploads
+tests
+scripts
+*.log
+tsconfig.tsbuildinfo
+Dockerfile
+.dockerignore
