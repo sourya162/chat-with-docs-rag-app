@@ -422,3 +422,22 @@ export function paragraphAboveTablePdf(): Promise<Buffer> {
     [YEAR_HEADER, ...YEAR_ROWS].forEach((row, r) => drawRow(doc, row, HEADER_XS, 118 + r * 14));
   });
 }
+
+// ---------- reviewer scenarios ----------
+export const TOP_HEADER = ["Product", "North", "South", "West"];
+export function topHeaderRows(page: number): string[][] {
+  return ["Anchors", "Brackets", "Clamps"].map((name, i) => [`${name} ${page}`, `${page}${i}1`, `${page}${i}2`, `${page}${i}3`]);
+}
+/** 3 pages, each a table whose text-only header row sits in the top 8% band (repeated on every page). */
+export function repeatedTopHeaderPdf(): Promise<Buffer> {
+  return render(
+    (doc) => {
+      for (let p = 1; p <= 3; p++) {
+        if (p > 1) doc.addPage();
+        [TOP_HEADER, ...topHeaderRows(p)].forEach((row, r) => drawRow(doc, row, [40, 240, 320, 400], 20 + r * 14));
+        line(doc, `Regional stock, part ${p}. MARKER-PAGE-${p}`, 40, 200);
+      }
+    },
+    { margin: 0 },
+  );
+}

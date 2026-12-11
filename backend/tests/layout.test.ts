@@ -24,6 +24,7 @@ import {
   SECTION_HEADER,
   TABLE_HEADER,
   TEXT_TABLE,
+  TOP_HEADER,
   TOTALS_FOOTER,
   WRAPPED_HEADER,
   WRAPPED_ROWS,
@@ -39,12 +40,14 @@ import {
   numericFirstPdf,
   paragraphAboveTablePdf,
   pageOfOnePdf,
+  repeatedTopHeaderPdf,
   runningFooterPdf,
   runningFooterRows,
   scannedPdf,
   scatteredCharsPdf,
   sectionRowsPdf,
   tableNoteRowPdf,
+  topHeaderRows,
   textTablePdf,
   tablePdf,
   totalRow,
@@ -220,6 +223,14 @@ describe("page furniture", () => {
     pages.forEach((blocks, i) => {
       expect(tables(blocks)[0]?.rows).toContainEqual(totalRow(i + 1));
       expect(allText(blocks)).not.toContain(TOTALS_FOOTER);
+    });
+  });
+
+  it("keeps a text-only table header repeated in the top margin of 3 pages (multi-cell lines are never furniture)", async () => {
+    const pages = await pagesOf(await repeatedTopHeaderPdf());
+    pages.forEach((blocks, i) => {
+      expect(tables(blocks)[0]?.header).toEqual(TOP_HEADER);
+      expect(tables(blocks)[0]?.rows).toEqual(topHeaderRows(i + 1));
     });
   });
 });

@@ -193,16 +193,16 @@ export function repeatedKeys(perPage: Iterable<string[]>): Set<string> {
 }
 
 /**
- * Drop "Page N of M", then running lines. A repeated edge line with a numeric cell is kept: a
- * "Total | 1,234" row at the foot of every page has the same key everywhere, and losing data is worse
- * than keeping a footer.
+ * Drop "Page N of M", then running lines. Only a single-cell, text-only repeated edge line goes:
+ * a "Total | 1,234" row at the foot of every page, or a table header repeated at the top of every
+ * page, has the same key everywhere, and losing data is worse than keeping a footer.
  */
 function removeFurniture(lines: Line[], context?: PageContext): Line[] {
   const kept = stripPageNumbers(lines);
   if (!context || context.running.size === 0) return kept;
   const edge = edgeLines(kept, context.bottom, context.top);
   return kept.filter(
-    (l) => !(edge.has(l) && context.running.has(lineKey(l)) && !l.cells.some((c) => isNumericLike(c.text))),
+    (l) => !(edge.has(l) && l.cells.length === 1 && context.running.has(lineKey(l)) && !isNumericLike(l.cells[0]?.text ?? "")),
   );
 }
 
