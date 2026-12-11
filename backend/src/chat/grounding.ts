@@ -8,25 +8,27 @@
 import { stripMarkers } from "./citations.js";
 
 /** "1,250,000" -> "1250000". Only commas between a digit and exactly three digits are thousands separators. */
-function removeThousandsSeparators(text: string): string {
+export function removeThousandsSeparators(text: string): string {
   return text.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
 }
 
 const NUMBER = /\d+(?:\.\d+)?/g;
+
+/** Numbers with 2+ digits in an answer (markers removed, separators normalized): the ones grounding checks. */
+export function significantNumbers(answer: string): string[] {
+  return (removeThousandsSeparators(stripMarkers(answer)).match(NUMBER) ?? []).filter((n) => n.replace(".", "").length >= 2);
+}
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** The number as a whole token: "12" is not found inside "120", "3.12" or "12.5". */
-function containsNumber(haystack: string, n: string): boolean {
+export function containsNumber(haystack: string, n: string): boolean {
   return new RegExp(`(?<![\\d.])${escapeRegExp(n)}(?![\\d]|\\.\\d)`).test(haystack);
 }
 
 export function numbersAreGrounded(answer: string, citedContents: readonly string[], question: string): boolean {
   const haystack = removeThousandsSeparators([...citedContents, question].join("\n"));
-  const numbers = removeThousandsSeparators(stripMarkers(answer)).match(NUMBER) ?? [];
-  return numbers
-    .filter((n) => n.replace(".", "").length >= 2)
-    .every((n) => containsNumber(haystack, n));
+  return significantNumbers(answer).every((n) => containsNumber(haystack, n));
 }

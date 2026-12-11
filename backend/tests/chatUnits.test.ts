@@ -4,7 +4,8 @@ import { validateAnswer } from "../src/chat/citations.js";
 import { isConfident } from "../src/chat/confidence.js";
 import { numbersAreGrounded } from "../src/chat/grounding.js";
 import { NOT_FOUND_TOKEN, SYSTEM_INSTRUCTION, buildPrompt } from "../src/chat/prompt.js";
-import { KEYWORD_MIN, SIMILARITY_MIN } from "../src/config.js";
+import { bestSnippet } from "../src/chat/snippet.js";
+import { KEYWORD_MIN, SIMILARITY_MIN, SNIPPET_CHARS } from "../src/config.js";
 import type { SearchResult } from "../src/retrieval/rrf.js";
 
 function result(fields: Partial<SearchResult>): SearchResult {
@@ -131,5 +132,60 @@ describe("numbersAreGrounded", () => {
 
   it("only the chunks passed in count (the caller passes the CITED ones)", () => {
     expect(numbersAreGrounded("980,500 [1]", ["no figures here"], "q")).toBe(false);
+  });
+});
+
+describe("bestSnippet", () => {
+  const TABLE = [
+    "| Quarter | Region | Revenue (EUR) | Headcount |",
+    "| --- | --- | --- | --- |",
+    "| Q1 2023 | Europe | 1,020,000 | 310 |",
+    "| Q2 2023 | Europe | 1,115,500 | 325 |",
+    "| Q3 2023 | Europe | 1,250,000 | 340 |",
+    "| Q3 2023 | Asia | 640,200 | 120 |",
+  ].join("\n");
+  const HEADER = "| Quarter | Region | Revenue (EUR) | Headcount |";
+
+  it("table: the header + the row holding the cited number", () => {
+    expect(bestSnippet(TABLE, "table", "Europe revenue in Q3 was 1250000 [1].")).toBe(`${HEADER}\n| Q3 2023 | Europe | 1,250,000 | 340 |`);
+    expect(bestSnippet(TABLE, "table", "Asia had 120 people [2].")).toBe(`${HEADER}\n| Q3 2023 | Asia | 640,200 | 120 |`);
+  });
+
+  it("table: without numbers, the row with the most answer words", () => {
+    expect(bestSnippet(TABLE, "table", "The Asia region is listed [1].")).toBe(`${HEADER}\n| Q3 2023 | Asia | 640,200 | 120 |`);
+  });
+
+  it("table: citation markers are not answer numbers", () => {
+    expect(bestSnippet(TABLE, "table", "See [310].")).toBe([...TABLE].slice(0, SNIPPET_CHARS).join(""));
+  });
+
+  it("table: header + row over the cap keeps the row", () => {
+    const wide = `| ${"h".repeat(150)} |\n| --- |\n| ${"v".repeat(100)} 4242 |`;
+    expect(bestSnippet(wide, "table", "It is 4242 [1].")).toBe(`| ${"v".repeat(100)} 4242 |`);
+  });
+
+  it("prose: the 200-character window with the most overlap, starting at a word, taken from the chunk", () => {
+    const filler = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor. ";
+    const target = "The data retention policy requires deleting customer records after seven years.";
+    const content = filler.repeat(4) + target + " " + filler.repeat(4);
+    const snippet = bestSnippet(content, "text", "Customer records are deleted after seven years under the retention policy [1].");
+    expect(snippet).toContain(target);
+    expect(content).toContain(snippet);
+    expect([...snippet].length).toBeLessThanOrEqual(SNIPPET_CHARS);
+    expect(snippet).not.toBe(content.slice(0, SNIPPET_CHARS));
+    expect(snippet).toMatch(/^[\p{L}\p{N}]/u);
+  });
+
+  it("prose: a shared number beats shared words", () => {
+    const content = `${"Revenue growth was strong in Europe this year. ".repeat(4)}Headcount reached 4,318 people.${" Revenue growth Europe.".repeat(6)}`;
+    expect(bestSnippet(content, "text", "Revenue growth in Europe: headcount 4318 [1].")).toContain("4,318");
+  });
+
+  it("fallback: no overlap gives the chunk start (capped); deterministic", () => {
+    const content = "z".repeat(500);
+    expect(bestSnippet(content, "text", "Nothing in common [1].")).toBe("z".repeat(SNIPPET_CHARS));
+    expect(bestSnippet("short chunk", "text", "unrelated [1]")).toBe("short chunk");
+    expect(bestSnippet(TABLE, "table", "unrelated [1]")).toBe([...TABLE].slice(0, SNIPPET_CHARS).join(""));
+    expect(bestSnippet("😀".repeat(300), "text", "x")).toBe("😀".repeat(SNIPPET_CHARS)); // code points, not UTF-16
   });
 });

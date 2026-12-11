@@ -249,12 +249,12 @@ describe("POST /chat: citations", () => {
 
 describe("POST /chat: numeric grounding", () => {
   const q = "What was Q3 revenue in 2023?";
-  const TABLE = "| Quarter | Revenue |\n| --- | --- |\n| Q3 | 1,250,000 |";
+  const TABLE = "| Quarter | Revenue |\n| --- | --- |\n| Q1 | 1,020,000 |\n| Q3 | 1,250,000 |\n| Q2 | 1,115,500 |";
   const OTHER = "| Quarter | Revenue |\n| --- | --- |\n| Q4 | 980,500 |";
 
   async function setup(): Promise<{ token: string }> {
     const a = await login();
-    await seedDoc(pool, a.id, "fin.pdf", [matching(q, TABLE, 1), matching(q, OTHER, 2)]);
+    await seedDoc(pool, a.id, "fin.pdf", [{ ...matching(q, TABLE, 1), kind: "table" }, { ...matching(q, OTHER, 2), kind: "table" }]);
     return a;
   }
 
@@ -270,6 +270,8 @@ describe("POST /chat: numeric grounding", () => {
     const res = await askOk(a.token, q);
     expect(res.found).toBe(true);
     expect(res.citations.map((c) => c.page)).toEqual([1]);
+    // the snippet is the header + the cited row, from our chunk
+    expect(res.citations[0]?.snippet).toBe("| Quarter | Revenue |\n| Q3 | 1,250,000 |");
   });
 
   it("a year echoed from the question is fine", async () => {

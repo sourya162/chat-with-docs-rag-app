@@ -3,7 +3,7 @@
 // search results; the model's text only decides WHICH of them it cited.
 // Logs: counts, reason codes and ms only. Never the question, the answer or chunk text.
 import type pg from "pg";
-import { SEARCH_TOP_K, SNIPPET_CHARS } from "../config.js";
+import { SEARCH_TOP_K } from "../config.js";
 import { type ChatCitation, saveExchange, searchChunks } from "../db/queries.js";
 import type { Embedder } from "../embedding/types.js";
 import type { SearchResult } from "../retrieval/rrf.js";
@@ -12,6 +12,7 @@ import { validateAnswer } from "./citations.js";
 import { isConfident } from "./confidence.js";
 import { numbersAreGrounded } from "./grounding.js";
 import { NOT_FOUND_ANSWER, buildPrompt } from "./prompt.js";
+import { bestSnippet } from "./snippet.js";
 
 export interface ChatAnswer {
   found: boolean;
@@ -21,14 +22,15 @@ export interface ChatAnswer {
 
 type NotFoundReason = "no_results" | "weak_evidence" | "no_valid_citation" | "ungrounded_number" | "cited_document_gone";
 
-function toCitation(n: number, r: SearchResult): ChatCitation {
+/** Every field from our search result; the answer only chooses which piece of the chunk is the snippet. */
+function toCitation(n: number, r: SearchResult, answer: string): ChatCitation {
   return {
     n,
     documentId: r.documentId,
     filename: r.filename,
     version: r.version,
     page: r.page,
-    snippet: [...r.content].slice(0, SNIPPET_CHARS).join(""),
+    snippet: bestSnippet(r.content, r.kind, answer),
   };
 }
 
@@ -63,7 +65,7 @@ export async function answerQuestion(
   });
   if (!numbersAreGrounded(text, cited.map(({ r }) => r.content), question)) return notFound("ungrounded_number");
 
-  const citations = cited.map(({ n, r }) => toCitation(n, r));
+  const citations = cited.map(({ n, r }) => toCitation(n, r, text));
   const saved = await saveExchange(deps.pool, userId, { question, answer: text, citations });
   if (!saved.saved) return notFound(saved.reason);
 
