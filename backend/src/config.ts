@@ -61,6 +61,14 @@ export const SEARCH_TOP_K = 8;
 /** Longest accepted question, in code points. */
 export const MAX_QUERY_CHARS = 500;
 
+// ---------- answers (step 6): constants on purpose, NOT env vars ----------
+/** One budget for ALL Gemini attempts + backoff sleeps. A timed-out attempt is not retried. */
+export const ANSWER_TIMEOUT_MS = 30_000;
+/** Tries on 429 / 5xx / network error, including the first. */
+export const ANSWER_MAX_ATTEMPTS = 3;
+/** Sleep before retry 2, retry 3. Skipped (-> busy) if it would not fit in the remaining budget. */
+export const ANSWER_BACKOFF_MS: readonly number[] = [500, 1500];
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
   const read = (name: string): string => {
