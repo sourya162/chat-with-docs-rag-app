@@ -216,7 +216,11 @@ export function runningFooterRows(page: number): string[][] {
   ]);
 }
 
-/** One page: a table, then "Page 1 of 1" at the foot. Nothing repeats, so only the page-number rule removes it. */
+export const CROSS_REFERENCE = "Methods are described in the appendix, see page 3 of 10";
+/**
+ * One page: a table, a mid-page cross-reference ending in "page 3 of 10" (content: kept), then
+ * "Page 1 of 1" at the foot. Nothing repeats, so only the page-number rule removes the footer.
+ */
 export function pageOfOnePdf(): Promise<Buffer> {
   return render(
     (doc) => {
@@ -224,6 +228,7 @@ export function pageOfOnePdf(): Promise<Buffer> {
       [TABLE_HEADER, ...TABLE_ROWS].forEach((row, r) => {
         row.forEach((cell, c) => line(doc, cell, [40, 200, 280, 360][c] ?? 0, 140 + r * 14));
       });
+      line(doc, CROSS_REFERENCE, 40, 400);
       line(doc, "Page 1 of 1", 480, 800);
     },
     { margin: 0 },

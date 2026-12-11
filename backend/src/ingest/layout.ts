@@ -13,7 +13,7 @@
 // numbers gets an empty header, never a promoted data row. A table with no numbers: first row.
 // Caption: the line directly above the table (<= 120 chars), so a split piece knows what it is.
 //
-// Page furniture is removed first: "Page N of M" anywhere, and running headers/footers (a text-only line
+// Page furniture is removed first: "Page N of M" in edge lines, and running headers/footers (a text-only line
 // near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
 import type { PageText, PositionedText } from "./pdf.js";
 
@@ -155,13 +155,32 @@ export function isNumericLike(text: string): boolean {
   return NUMBER.test(t.replace(/[[\]()$€£¥%+\-–−,\s]/g, ""));
 }
 
-function stripPageNumbers(lines: Line[]): Line[] {
+interface EdgeStripped {
+  lines: Line[];
+  /** the edge lines (after stripping) */
+  edge: Set<Line>;
+}
+
+/**
+ * "Page N of M" is removed from edge lines only (a line left empty goes): mid-page text like
+ * "see page 3 of 10" is content. Same steps in both passes, so their keys agree.
+ */
+function stripEdgePageNumbers(lines: Line[], bottom: number, top: number): EdgeStripped {
+  const rawEdge = edgeLines(lines, bottom, top);
   const out: Line[] = [];
+  const edge = new Set<Line>();
   for (const line of lines) {
+    if (!rawEdge.has(line)) {
+      out.push(line);
+      continue;
+    }
     const cells = line.cells.map((c) => ({ ...c, text: c.text.replace(PAGE_N_OF_M, "").trim() })).filter((c) => c.text !== "");
-    if (cells.length > 0) out.push({ ...line, cells });
+    if (cells.length === 0) continue;
+    const stripped = { ...line, cells };
+    out.push(stripped);
+    edge.add(stripped);
   }
-  return out;
+  return { lines: out, edge };
 }
 
 /** Lines (top to bottom) within the edge bands: at most EDGE_LINES nearest each edge. */
@@ -183,8 +202,8 @@ function lineKey(line: Line): string {
 
 /** Pass 1: the keys of one page's short edge lines (deduplicated). Kept for every page, so bounded. */
 export function edgeLineKeys(page: PageText): string[] {
-  const lines = stripPageNumbers(toLines(page.items));
-  const keys = [...edgeLines(lines, page.bottom, page.top)].map(lineKey).filter((k) => k.length <= MAX_KEY_CHARS);
+  const { edge } = stripEdgePageNumbers(toLines(page.items), page.bottom, page.top);
+  const keys = [...edge].map(lineKey).filter((k) => k.length <= MAX_KEY_CHARS);
   return [...new Set(keys)];
 }
 
@@ -201,9 +220,9 @@ export function repeatedKeys(perPage: Iterable<string[]>): Set<string> {
  * page, has the same key everywhere, and losing data is worse than keeping a footer.
  */
 function removeFurniture(lines: Line[], context?: PageContext): Line[] {
-  const kept = stripPageNumbers(lines);
-  if (!context || context.running.size === 0) return kept;
-  const edge = edgeLines(kept, context.bottom, context.top);
+  if (!context) return lines; // no page box: nothing is known to be at an edge
+  const { lines: kept, edge } = stripEdgePageNumbers(lines, context.bottom, context.top);
+  if (context.running.size === 0) return kept;
   return kept.filter(
     (l) => !(edge.has(l) && l.cells.length === 1 && context.running.has(lineKey(l)) && !isNumericLike(l.cells[0]?.text ?? "")),
   );

@@ -41,7 +41,7 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 4. re-uploading the same filename supersedes the old one: old chunks + embeddings are deleted, only the latest version is searchable.
 5. delete is a hard delete: file, document row, chunks, embeddings, chat history.
 6. tables stay whole, as markdown. only a table over the 400-token chunk budget is split, between whole rows, with the caption + header repeated on every piece (a single row over budget is the one case cut by words, header kept). every chunk keeps its page number, chunks never span pages.
-   table layout (`layout.ts`): header = leading rows with no numeric-like cell, merged per column (none -> aligned header fragments right above, else empty; never a promoted data row; a bare year is header). caption = standalone line <= 120 chars right above (`Table: ...`). one-cell lines between rows = section rows; a line straddling a column gutter ends the table. "Page N of M" and running edge lines (2+ pages, two-pass ingest) are dropped, but never a line with a numeric cell.
+   table layout (`layout.ts`): header = leading rows with no numeric-like cell, merged per column (none -> aligned header fragments right above, else empty; never a promoted data row; a bare year is header). header <= 3 rows. caption = standalone line <= 120 chars right above (`Table: ...`). one-cell lines between rows = section rows; a line straddling a column gutter ends the table. edge lines only: "Page N of M" stripped; a single-cell text-only line repeated on 2+ pages (key <= 200 chars, two-pass ingest) dropped. known limit: sparse rows outside the modal columns end the table.
 
 ## gotchas
 - search covers ALL of the user's ready docs, not just one.

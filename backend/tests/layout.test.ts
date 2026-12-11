@@ -7,6 +7,7 @@ import { type Block, edgeLineKeys, itemsToBlocks, repeatedKeys } from "../src/in
 import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.js";
 import {
   BIG_TABLE_HEADER,
+  CROSS_REFERENCE,
   FIRST_HEADER,
   FIRST_ROWS,
   NOTE_HEADER,
@@ -222,9 +223,10 @@ describe("page furniture", () => {
     });
   });
 
-  it("drops 'Page 1 of 1' on a single page (no repetition needed)", async () => {
+  it("drops 'Page 1 of 1' at the page edge (no repetition needed), keeps a mid-page 'see page 3 of 10'", async () => {
     const [page] = await pagesOf(await pageOfOnePdf());
     expect(allText(page ?? [])).not.toMatch(/Page 1 of 1/);
+    expect(text(page ?? [])).toContain(CROSS_REFERENCE);
     expect(tables(page ?? [])[0]?.rows).toEqual(TABLE_ROWS);
   });
 
