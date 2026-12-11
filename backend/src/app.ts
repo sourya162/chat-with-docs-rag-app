@@ -1,9 +1,10 @@
 import express, { type Express } from "express";
 import { type AuthDeps, createAuthRouter } from "./auth/routes.js";
 import { pingDb } from "./db/queries.js";
+import { type DocumentsDeps, createDocumentsRouter } from "./documents/routes.js";
 import { errorHandler, notFound } from "./http/errors.js";
 
-export type AppDeps = AuthDeps;
+export type AppDeps = AuthDeps & DocumentsDeps;
 
 // pg connection failures are AggregateErrors with an empty message; fall back to the code.
 function describeError(err: unknown): string {
@@ -33,6 +34,7 @@ export function createApp(deps: AppDeps): Express {
   });
 
   app.use("/auth", createAuthRouter(deps));
+  app.use("/documents", createDocumentsRouter(deps));
 
   app.use(notFound);
   app.use(errorHandler);

@@ -1,4 +1,5 @@
 // Auth against ragapp_test over real HTTP: register, login, requireAuth, /auth/me.
+import { tmpdir } from "node:os";
 import { SignJWT, decodeJwt, decodeProtectedHeader } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { verifyPassword } from "../src/auth/passwords.js";
@@ -23,7 +24,7 @@ let app: TestApp;
 
 beforeAll(async () => {
   await runMigrations(pool);
-  app = await startTestApp({ pool, auth: TEST_AUTH, verifyPassword: verifySpy });
+  app = await startTestApp({ pool, auth: TEST_AUTH, verifyPassword: verifySpy, uploadsDir: tmpdir() });
 });
 
 beforeEach(async () => {

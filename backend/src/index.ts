@@ -1,5 +1,5 @@
 import { createApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { UPLOADS_DIR, loadConfig } from "./config.js";
 import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 
@@ -13,7 +13,7 @@ async function main(): Promise<void> {
       `${migrations.skipped.length} already applied, 0 pending`,
   );
 
-  const app = createApp({ pool, auth: config.auth });
+  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);
   });

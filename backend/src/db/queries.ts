@@ -50,6 +50,45 @@ export async function getUserById(db: pg.Pool, id: string): Promise<PublicUser |
   return rows[0] ?? null;
 }
 
+// ---------- documents (every query filters by user_id) ----------
+
+export interface DocumentSummary {
+  id: string;
+  filename: string;
+  version: number;
+  status: "processing" | "ready" | "error";
+}
+
+const VERSION_RACE_RETRIES = 10;
+
+/**
+ * Insert a 'processing' row at version = (highest version for this user + filename) + 1.
+ * Two concurrent uploads of the same name can compute the same version; the loser hits
+ * documents_user_id_filename_version_key and retries with a fresh MAX.
+ */
+export async function insertDocumentNextVersion(
+  db: pg.Pool,
+  doc: { id: string; userId: string; filename: string; storagePath: string; sizeBytes: number },
+): Promise<DocumentSummary> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const { rows } = await db.query<DocumentSummary>(
+        `INSERT INTO documents (id, user_id, filename, version, status, storage_path, size_bytes)
+         SELECT $1, $2, $3, COALESCE(MAX(version), 0) + 1, 'processing', $4, $5
+         FROM documents WHERE user_id = $2 AND filename = $3
+         RETURNING id, filename, version, status`,
+        [doc.id, doc.userId, doc.filename, doc.storagePath, doc.sizeBytes],
+      );
+      const row = rows[0];
+      if (!row) throw new Error("insertDocumentNextVersion: no row returned");
+      return row;
+    } catch (err) {
+      if (attempt < VERSION_RACE_RETRIES && isUniqueViolation(err, "documents_user_id_filename_version_key")) continue;
+      throw err;
+    }
+  }
+}
+
 /** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */
 export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWithHash | null> {
   const { rows } = await db.query<UserWithHash>(

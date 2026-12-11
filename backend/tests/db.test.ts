@@ -4,6 +4,7 @@
 // Fixture INSERTs live here because the queries.ts insert functions don't exist yet
 // (step 1 has no auth/upload/chat). Later steps should switch fixtures to queries.ts.
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type pg from "pg";
 import { createApp } from "../src/app.js";
@@ -323,7 +324,7 @@ describe("chat-cleanup trigger on document delete", () => {
 
 describe("GET /health", () => {
   async function getHealth(p: pg.Pool): Promise<{ status: number; type: string | null; body: unknown }> {
-    const server = createApp({ pool: p, auth: TEST_AUTH }).listen(0);
+    const server = createApp({ pool: p, auth: TEST_AUTH, uploadsDir: tmpdir() }).listen(0);
     await new Promise<void>((resolve) => server.once("listening", resolve));
     try {
       const { port } = server.address() as AddressInfo;

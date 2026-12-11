@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 // Every env var the backend reads. Keep in sync with .env.example.
 // This is the ONLY place JWT_SECRET is read.
 export interface AuthConfig {
@@ -20,6 +22,11 @@ const MIN_JWT_SECRET_LENGTH = 32;
 export const TOKEN_TTL_SECONDS = 24 * 60 * 60;
 /** bcrypt work factor (bcryptjs, pure JS: roughly 250-400 ms per hash/compare). */
 export const BCRYPT_COST = 12;
+/**
+ * Where uploaded PDFs live: <backend>/uploads locally (gitignored), /app/uploads in the container
+ * (a named volume). Resolves the same from src/ and dist/. Not an env var on purpose.
+ */
+export const UPLOADS_DIR = fileURLToPath(new URL("../uploads/", import.meta.url));
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];

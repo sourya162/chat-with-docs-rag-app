@@ -32,8 +32,18 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, _next
     res.status(err.status).json({ error: message });
     return;
   }
-  const name = err instanceof Error ? err.name : "UnknownError";
-  const message = err instanceof Error ? err.message : "";
-  console.error(`[error] ${name}: ${message}`);
+  console.error(`[error] ${describeForLog(err)}`);
   res.status(500).json({ error: "internal error" });
 };
+
+/**
+ * Node fs/system errors put the full file path in .message ("ENOENT: ... open '/app/uploads/...'"),
+ * so for those log only code + syscall. Everything else: name + message.
+ */
+export function describeForLog(err: unknown): string {
+  if (typeof err === "object" && err !== null && "code" in err && "syscall" in err) {
+    return `SystemError ${String(err.code)} (${String(err.syscall)})`;
+  }
+  if (err instanceof Error) return `${err.name}: ${err.message}`;
+  return "UnknownError";
+}

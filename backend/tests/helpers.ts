@@ -1,4 +1,7 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { type AppDeps, createApp } from "../src/app.js";
 import type { AuthConfig } from "../src/config.js";
 
@@ -52,4 +55,46 @@ export async function request(
     parsed = undefined;
   }
   return { status: res.status, contentType: res.headers.get("content-type"), text, body: parsed };
+}
+
+// ---------- uploads ----------
+
+/** A fresh uploads dir per test file; never the real backend/uploads. */
+export function makeUploadsDir(): Promise<string> {
+  return mkdtemp(path.join(tmpdir(), "ragapp-uploads-"));
+}
+
+export function removeDir(dir: string): Promise<void> {
+  return rm(dir, { recursive: true, force: true });
+}
+
+/** Every regular file under dir (recursive), as paths relative to dir. Directories are not listed. */
+export async function listFiles(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+    .sort();
+}
+
+export interface MultipartPart {
+  name: string;
+  filename?: string;
+  contentType?: string;
+  data: Buffer | string;
+}
+
+/** Build a multipart body by hand, so filenames, headers and boundaries are exactly what the test says. */
+export function multipart(parts: MultipartPart[]): { body: Buffer; contentType: string } {
+  const boundary = `----ragapptest${Math.random().toString(16).slice(2)}`;
+  const chunks: Buffer[] = [];
+  for (const part of parts) {
+    let disposition = `form-data; name="${part.name}"`;
+    if (part.filename !== undefined) disposition += `; filename="${part.filename}"`;
+    let head = `--${boundary}\r\nContent-Disposition: ${disposition}\r\n`;
+    if (part.contentType !== undefined) head += `Content-Type: ${part.contentType}\r\n`;
+    chunks.push(Buffer.from(`${head}\r\n`, "utf8"), Buffer.isBuffer(part.data) ? part.data : Buffer.from(part.data, "utf8"), Buffer.from("\r\n"));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return { body: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` };
 }
