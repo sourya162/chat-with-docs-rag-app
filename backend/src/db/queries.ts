@@ -89,6 +89,23 @@ export async function insertDocumentNextVersion(
   }
 }
 
+export interface DocumentListItem extends DocumentSummary {
+  size: number;
+  created_at: Date;
+}
+
+/** The caller's documents, newest first. Never selects storage_path. */
+export async function listDocuments(db: pg.Pool, userId: string): Promise<DocumentListItem[]> {
+  const { rows } = await db.query<DocumentListItem>(
+    `SELECT id, filename, version, status, size_bytes::integer AS size, created_at
+     FROM documents
+     WHERE user_id = $1
+     ORDER BY created_at DESC, version DESC`,
+    [userId],
+  );
+  return rows;
+}
+
 /** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */
 export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWithHash | null> {
   const { rows } = await db.query<UserWithHash>(

@@ -295,6 +295,62 @@ describe("POST /documents/upload", () => {
   });
 });
 
+function list(token: string | null) {
+  return request(`${app.url}/documents`, token === null ? {} : { headers: { authorization: `Bearer ${token}` } });
+}
+
+type ListBody = { documents: Array<Record<string, unknown>> };
+
+describe("GET /documents", () => {
+  it("without a token -> 401", async () => {
+    const res = await list(null);
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "unauthorized" });
+  });
+
+  it("lists only the caller's documents, newest first, with exactly the public fields", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    const first = await upload(a.token, { parts: [filePart(PDF, "first.pdf")] });
+    const second = await upload(a.token, { parts: [filePart(pdfOf(100), "second.pdf")] });
+    const again = await upload(a.token, { parts: [filePart(PDF, "first.pdf")] });
+    const bDoc = await upload(b.token, { parts: [filePart(PDF, "b-only.pdf")] });
+
+    const res = await list(a.token);
+    expect(res.status).toBe(200);
+    const docs = (res.body as ListBody).documents;
+    expect(docs.map((d) => d.id)).toEqual(
+      [again, second, first].map((r) => (r.body as { id: string }).id),
+    );
+    expect(docs[0]).toEqual({
+      id: (again.body as { id: string }).id,
+      filename: "first.pdf",
+      version: 2,
+      status: "processing",
+      size: PDF.length,
+      created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+    });
+    for (const d of docs) expect(Object.keys(d).sort()).toEqual(["created_at", "filename", "id", "size", "status", "version"]);
+    expect(docs[1]?.size).toBe(100);
+
+    // user A never sees B's document, and B sees only their own
+    const bId = (bDoc.body as { id: string }).id;
+    expect(res.text).not.toContain(bId);
+    const bList = (await list(b.token)).body as ListBody;
+    expect(bList.documents.map((d) => d.id)).toEqual([bId]);
+
+    // storage paths and the uploads dir never leave the server
+    expect(res.text).not.toContain("storage_path");
+    expect(res.text).not.toContain(a.id); // every storage path starts with the user id
+    expect(res.text).not.toContain(uploadsDir);
+  });
+
+  it("is empty for a new user", async () => {
+    const user = await createUser();
+    expect((await list(user.token)).body).toEqual({ documents: [] });
+  });
+});
+
 describe("logging", () => {
   it("never logs file contents or paths", async () => {
     const user = await createUser();

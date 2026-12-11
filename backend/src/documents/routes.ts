@@ -5,7 +5,7 @@ import { Router } from "express";
 import type pg from "pg";
 import { getUserId, requireAuth } from "../auth/requireAuth.js";
 import type { AuthConfig } from "../config.js";
-import { insertDocumentNextVersion } from "../db/queries.js";
+import { insertDocumentNextVersion, listDocuments } from "../db/queries.js";
 import { discardRemainingBody, receiveUpload } from "./receiveUpload.js";
 import { resolveInside, storedRelPath, unlinkIfExists } from "./storage.js";
 
@@ -55,6 +55,11 @@ export function createDocumentsRouter(deps: DocumentsDeps): Router {
       await unlinkIfExists(finalPath);
       throw err;
     }
+  });
+
+  router.get("/", async (req, res) => {
+    const documents = await listDocuments(pool, getUserId(req));
+    res.status(200).json({ documents });
   });
 
   return router;
