@@ -67,8 +67,8 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
     pendingText = [];
   };
 
-  const cellsAt = (k: number): number => lines[k]?.cells.length ?? 0;
-  const inRun = (k: number): boolean => cellsAt(k) >= 2 || (cellsAt(k) === 1 && cellsAt(k - 1) >= 2 && cellsAt(k + 1) >= 2);
+  const continuation = continuationLines(lines);
+  const inRun = (k: number): boolean => (lines[k]?.cells.length ?? 0) >= 2 || continuation[k] === true;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -320,6 +320,33 @@ function removeFurniture(lines: Line[], context?: PageContext): Line[] {
 
 // ---------- columns and tables ----------
 
+const MAX_CONTINUATION_LINES = 3;
+
+/**
+ * One-cell lines that can sit inside a table run: a stretch of up to 3 between two multi-cell lines (section
+ * labels, a cell wrapped over several lines). Full-width prose lines among them straddle a column gutter, so
+ * splitRun cuts them out again. O(lines).
+ */
+function continuationLines(lines: Line[]): boolean[] {
+  const out = new Array<boolean>(lines.length).fill(false);
+  let k = 0;
+  while (k < lines.length) {
+    if (lines[k]?.cells.length !== 1) {
+      k++;
+      continue;
+    }
+    let end = k;
+    while (end < lines.length && lines[end]?.cells.length === 1) end++;
+    const before = lines[k - 1];
+    const after = lines[end];
+    if (before && after && before.cells.length >= 2 && after.cells.length >= 2 && end - k <= MAX_CONTINUATION_LINES) {
+      for (let i = k; i < end; i++) out[i] = true;
+    }
+    k = end;
+  }
+  return out;
+}
+
 /** Merge the x-ranges of all cells; each merged range is one column. */
 function columnsOf(lines: Line[]): Column[] {
   const spans = lines.flatMap((l) => l.cells.map((c) => ({ left: c.x, right: c.right }))).sort((a, b) => a.left - b.left);
@@ -466,6 +493,16 @@ interface TableBlock {
   block: Block;
   /** lines taken from the end of the prose above (header fragments) */
   claimedAbove: number;
+  info: TableInfo;
+}
+
+/** What the next page needs to know about a table (see layoutPage). */
+interface TableInfo {
+  keyed: boolean;
+  firstKey?: string;
+  lastKey?: string;
+  /** the rows merged into the header, top to bottom */
+  headerRows: string[][];
 }
 
 function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableBlock | null {
@@ -476,7 +513,9 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
   const short = cells.filter(isShortCell).length;
   if (short / cells.length < MIN_SHORT_CELL_RATIO) return null;
 
-  const isSectionRow = (r: string[] | undefined): boolean => !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
+  const keys = keyedRowIndices(rows);
+  if (keys) return asKeyedTable(lines, rows, keys, bands, above);
+
   const firstData = rows.findIndex((r) => r.some(isNumericLike));
   let headerEnd = firstData;
   if (headerEnd > 0 && isSectionRow(rows[headerEnd - 1])) headerEnd--; // a lone first-column label: section row
@@ -487,30 +526,195 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
     const block: Block = { kind: "table", header, rows: body };
     const caption = captionAbove(above, above.length - 1, lines[0], medianPitch(lines));
     if (caption) block.caption = caption;
-    return { block, claimedAbove: 0 };
+    return { block, claimedAbove: 0, info: { keyed: false, headerRows: [header] } };
   }
   const headerRows = rows.slice(0, headerEnd);
 
-  // header fragments directly above (e.g. the first line of a wrapped header, with one cell), capped
   const pitch = medianPitch(lines);
-  let top = lines[0];
+  const { claimed, top } = claimHeaderAbove(above, bands, lines[0], pitch, MAX_HEADER_ROWS - headerRows.length, () => false);
+  headerRows.unshift(...claimed);
+  const block: Block = { kind: "table", header: mergeRows(bands.length, headerRows), rows: rows.slice(headerEnd) };
+  const caption = captionAbove(above, above.length - 1 - claimed.length, top, pitch);
+  if (caption) block.caption = caption;
+  return { block, claimedAbove: claimed.length, info: { keyed: false, headerRows } };
+}
+
+function isSectionRow(r: string[] | undefined): boolean {
+  return !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
+}
+
+/** Rows merged top to bottom, per column: one row. */
+function mergeRows(columns: number, rows: string[][]): string[] {
+  return Array.from({ length: columns }, (_, c) => rows.map((r) => r[c] ?? "").filter((t) => t !== "").join(" "));
+}
+
+/**
+ * Header fragments directly above the table (e.g. the first line of a wrapped header, with one cell), at
+ * most `max`, top to bottom. A lone first-column line is a caption, not header, unless `loneOk` says so.
+ */
+function claimHeaderAbove(
+  above: readonly Line[],
+  bands: Column[],
+  first: Line | undefined,
+  pitch: number,
+  max: number,
+  loneOk: (line: Line, below: Line) => boolean,
+): { claimed: string[][]; top: Line | undefined } {
+  let top = first;
   const claimed: string[][] = []; // bottom-up
-  for (let k = above.length - 1; k >= 0 && top && headerRows.length + claimed.length < MAX_HEADER_ROWS; k--) {
+  for (let k = above.length - 1; k >= 0 && top && claimed.length < max; k--) {
     const line = above[k];
     if (!line || !isDirectlyAbove(line, top, pitch)) break;
     if (line.cells.some((c) => isNumericLike(c.text)) || !isAligned(bands, line)) break;
     const row = placeInColumns(bands, line);
-    if (isSectionRow(row)) break; // a lone first-column line above a table is a caption, not header
+    if (isSectionRow(row) && !loneOk(line, top)) break;
     claimed.push(row);
     top = line;
   }
-  const claimedAbove = claimed.length;
-  headerRows.unshift(...claimed.reverse());
-  const header = bands.map((_, c) => headerRows.map((r) => r[c] ?? "").filter((t) => t !== "").join(" "));
-  const block: Block = { kind: "table", header, rows: rows.slice(headerEnd) };
-  const caption = captionAbove(above, above.length - 1 - claimedAbove, top, pitch);
+  return { claimed: claimed.reverse(), top };
+}
+
+// ---------- keyed tables ----------
+
+const INT_KEY = /^\d{1,5}[.)]?$/;
+const ID_KEY = /^[A-Za-z]{1,4}[-_]?\d{1,6}$/;
+const KEYED_MIN_SHARE = 0.6;
+const KEY_GAP_SHARE = 0.85; // a gap under 85% of the usual gap between rows is inside a row (or header)
+const GAP_TIE = 0.5; // pt: gaps this close are equal
+
+function intKey(cell: string): number | null {
+  return INT_KEY.test(cell) ? Number.parseInt(cell, 10) : null;
+}
+
+/**
+ * Rows whose first cell is a key (a bare integer or a short id like "P001") and that have another cell.
+ * The table is keyed if >= 3 rows are, they are >= 60% of the rows with a first cell, and integer keys
+ * rise strictly (a column of amounts is not a key). Else null.
+ */
+function keyedRowIndices(rows: string[][]): number[] | null {
+  const keys: number[] = [];
+  let withFirst = 0;
+  rows.forEach((r, i) => {
+    const first = r[0] ?? "";
+    if (first === "") return;
+    withFirst++;
+    if ((INT_KEY.test(first) || ID_KEY.test(first)) && r.some((c, j) => j > 0 && c !== "")) keys.push(i);
+  });
+  if (keys.length < MIN_TABLE_ROWS || keys.length < KEYED_MIN_SHARE * withFirst) return null;
+  const ints = keys.map((i) => intKey(rows[i]?.[0] ?? ""));
+  if (ints.every((n) => n !== null)) {
+    for (let k = 1; k < ints.length; k++) if ((ints[k] ?? 0) <= (ints[k - 1] ?? 0)) return null;
+  }
+  return keys;
+}
+
+/**
+ * Keyed table: every row starts at a key, and a line with an empty first cell is part of a row.
+ *  - Between two keys, the keyless lines are split at the LARGEST vertical gap (rows are a text line plus
+ *    cell padding apart, lines inside a cell just a text line): top-aligned and centred cells alike. A tie
+ *    goes to the upper row. After the last key, they belong to it.
+ *  - Before the first key: the header is the leading lines up to the first gap >= theta (85% of the median
+ *    gap between key rows), at most 3. Then keyless lines within theta of the first key belong to it;
+ *    anything else (a cell's 2nd line cut off by a page break) is a row of its own: data, never header.
+ */
+function asKeyedTable(lines: Line[], rows: string[][], keys: number[], bands: Column[], above: readonly Line[]): TableBlock {
+  const n = rows.length;
+  const gap = (a: number, b: number): number => (lines[a]?.bottom ?? 0) - (lines[b]?.top ?? 0);
+  const isContinuation = (i: number): boolean => (rows[i]?.[0] ?? "") === "";
+  const owner = new Array<number>(n).fill(-1);
+  const isKey = new Array<boolean>(n).fill(false);
+  for (const k of keys) {
+    owner[k] = k;
+    isKey[k] = true;
+  }
+  for (let t = 0; t + 1 < keys.length; t++) {
+    const a = keys[t] ?? 0;
+    const b = keys[t + 1] ?? 0;
+    let between = true;
+    for (let i = a + 1; i < b && between; i++) between = isContinuation(i);
+    if (!between || b - a < 2) continue; // a section label in between: every line stays its own row
+    let split = a;
+    let best = Number.NEGATIVE_INFINITY;
+    for (let i = a; i < b; i++) {
+      const g = gap(i, i + 1);
+      if (g >= best - GAP_TIE) {
+        split = i;
+        best = Math.max(best, g);
+      }
+    }
+    for (let i = a + 1; i < b; i++) owner[i] = i <= split ? a : b;
+  }
+  const last = keys[keys.length - 1] ?? 0;
+  for (let i = last + 1; i < n && isContinuation(i); i++) owner[i] = last;
+
+  // theta: 85% of the median gap between neighbouring rows. From one-line rows next to each other if
+  // there are any, else from the rows as split above (each row = a run of equal owners).
+  const rowGaps: number[] = [];
+  for (let t = 0; t + 1 < keys.length; t++) if (keys[t + 1] === (keys[t] ?? 0) + 1) rowGaps.push(gap(keys[t] ?? 0, keys[t + 1] ?? 0));
+  if (rowGaps.length === 0) {
+    for (let i = keys[0] ?? 0; i + 1 < n; i++) {
+      const a = owner[i] ?? -1;
+      const b = owner[i + 1] ?? -1;
+      if (a !== b && a >= 0 && isKey[b] === true) rowGaps.push(gap(i, i + 1));
+    }
+  }
+  rowGaps.sort((x, y) => x - y);
+  const median = rowGaps[rowGaps.length >> 1];
+  const theta = median === undefined ? Number.POSITIVE_INFINITY : KEY_GAP_SHARE * median;
+
+  // A keyless line a whole row gap away from the row it was given (a real row with an empty first cell)
+  // is a row of its own: each row's lines must be a chain of gaps < theta, walking out from its key.
+  for (const k of keys) {
+    let i = k + 1;
+    while (i < n && owner[i] === k && gap(i - 1, i) < theta) i++;
+    for (; i < n && owner[i] === k; i++) owner[i] = -1;
+    let j = k - 1;
+    while (j >= 0 && owner[j] === k && gap(j, j + 1) < theta) j--;
+    for (; j >= 0 && owner[j] === k; j--) owner[j] = -1;
+  }
+
+  const first = keys[0] ?? 0;
+  let headerEnd = first > 0 ? 1 : 0;
+  while (headerEnd < first && headerEnd < MAX_HEADER_ROWS && gap(headerEnd - 1, headerEnd) < theta) headerEnd++;
+  let rowTop = first;
+  for (let i = first - 1; i >= headerEnd && isContinuation(i) && gap(i, rowTop) < theta; i--) {
+    owner[i] = first;
+    rowTop = i;
+  }
+
+  const body: string[][] = [];
+  let current: string[][] = [];
+  let currentOwner = Number.NaN;
+  for (let i = headerEnd; i < n; i++) {
+    const o = (owner[i] ?? -1) >= 0 ? (owner[i] ?? i) : i; // unclaimed: a row of its own
+    if (o !== currentOwner && current.length > 0) {
+      body.push(mergeRows(bands.length, current));
+      current = [];
+    }
+    current.push(rows[i] ?? []);
+    currentOwner = o;
+  }
+  if (current.length > 0) body.push(mergeRows(bands.length, current));
+
+  const headerRows = rows.slice(0, headerEnd);
+  const pitch = medianPitch(lines);
+  const { claimed, top } = claimHeaderAbove(
+    above,
+    bands,
+    lines[0],
+    pitch,
+    MAX_HEADER_ROWS - headerRows.length,
+    (line, below) => line.bottom - below.top < theta, // gap-close: the first line of a wrapped header
+  );
+  headerRows.unshift(...claimed);
+  const block: Block = { kind: "table", header: mergeRows(bands.length, headerRows), rows: body };
+  const caption = captionAbove(above, above.length - 1 - claimed.length, top, pitch);
   if (caption) block.caption = caption;
-  return { block, claimedAbove };
+  return {
+    block,
+    claimedAbove: claimed.length,
+    info: { keyed: true, firstKey: rows[first]?.[0] ?? "", lastKey: rows[last]?.[0] ?? "", headerRows },
+  };
 }
 
 /**

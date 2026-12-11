@@ -11,7 +11,12 @@ import {
   FIRST_HEADER,
   FIRST_ROWS,
   KEYED_HEADER,
+  KEYED_PAGE1_ROWS,
+  TOP_ALIGNED_HEADER,
   keyedRowCells,
+  topAlignedCells,
+  topAlignedKeyedPdf,
+  topAlignedRows,
   keyedRows,
   keyedTablePdf,
   NOTE_HEADER,
@@ -172,6 +177,121 @@ describe("wrapped cells (vertically centred)", () => {
     const rows = keyedRows();
     for (const n of [1, 3, 6, 10]) expect(found[0]?.rows).toContainEqual(keyedRowCells(rows[n - 1] as (typeof rows)[number]));
     expect(found[0]?.rows.some((r) => r[0] === "" && r[2] === "stage 1")).toBe(false); // no torn-off fragment row
+  });
+});
+
+/** Positioned items for one line: [x, text] cells at baseline y (font 12, ~6 pt per char). */
+const at = (y: number, cells: Array<[number, string]>): PositionedText[] =>
+  cells.map(([x, str]) => ({ str, x, y, width: str.length * 6, height: 12 }));
+const keyRow = (y: number, n: number): PositionedText[] => at(y, [[57, String(n)], [120, `Topic ${n}`], [320, `Result ${n}`], [500, "R"]]);
+
+describe("keyed tables (first column 1, 2, 3, ...)", () => {
+  it("page 1: every row whole, in order, wrapped cells (2 and 3 lines, centred) joined; header 'Item No.'", async () => {
+    const [page1] = await pagesOf(await keyedTablePdf());
+    const found = tables(page1 ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(KEYED_HEADER);
+    const expected = keyedRows().slice(0, KEYED_PAGE1_ROWS).map(keyedRowCells);
+    const last = keyedRows()[KEYED_PAGE1_ROWS - 1];
+    expected[KEYED_PAGE1_ROWS - 1] = keyedRowCells({ ...(last as NonNullable<typeof last>), result: last?.result.slice(0, 1) ?? [] });
+    expect(found[0]?.rows).toEqual(expected);
+  });
+
+  it("page 2: a cell's 2nd line cut off by the page break is a keyless row of its own, never header", async () => {
+    const [, page2] = await pagesOf(await keyedTablePdf());
+    const found = tables(page2 ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(KEYED_HEADER);
+    const last = keyedRows()[KEYED_PAGE1_ROWS - 1];
+    expect(found[0]?.rows[0]).toEqual(["", "", last?.result[1], ""]);
+    expect(found[0]?.rows.slice(1)).toEqual(keyedRows().slice(KEYED_PAGE1_ROWS).map(keyedRowCells));
+  });
+
+  it("top-aligned wrapped cells (continuation lines below the key, 2 in a row) join the row above", async () => {
+    const [page] = await pagesOf(await topAlignedKeyedPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(TOP_ALIGNED_HEADER);
+    expect(found[0]?.rows).toEqual(topAlignedRows().map(topAlignedCells));
+  });
+
+  it("tight rows: fragments below one key and above the next, closer to each other (6.5 pt) than to their keys (7.5 pt), each join their own row", () => {
+    const items = [
+      ...at(600, [[57, "No."], [120, "Topic"], [320, "Result"], [500, "Ref"]]),
+      ...keyRow(580, 1),
+      ...keyRow(560, 2),
+      ...at(552.5, [[320, "tail two"]]),
+      ...at(546, [[120, "head three"]]),
+      ...keyRow(538.5, 3),
+      ...keyRow(521, 4),
+    ];
+    const found = tables(itemsToBlocks(items));
+    expect(found[0]?.rows).toEqual([
+      ["1", "Topic 1", "Result 1", "R"],
+      ["2", "Topic 2", "Result 2 tail two", "R"],
+      ["3", "head three Topic 3", "Result 3", "R"],
+      ["4", "Topic 4", "Result 4", "R"],
+    ]);
+  });
+
+  it("a keyless line exactly halfway between two keys (equal gaps) joins the upper row", () => {
+    const items = [
+      ...at(600, [[57, "No."], [120, "Topic"], [320, "Result"], [500, "Ref"]]),
+      ...keyRow(576, 1),
+      ...keyRow(552, 2),
+      ...at(540, [[120, "two more"]]),
+      ...keyRow(528, 3),
+      ...keyRow(504, 4),
+    ];
+    expect(tables(itemsToBlocks(items))[0]?.rows[1]).toEqual(["2", "Topic 2 two more", "Result 2", "R"]);
+  });
+
+  it("a row with an empty first cell, a whole row gap from both neighbours, stays a row of its own", () => {
+    const items = [
+      ...at(600, [[57, "No."], [120, "Topic"], [320, "Result"], [500, "Ref"]]),
+      ...keyRow(582, 1),
+      ...keyRow(564, 2),
+      ...at(546, [[120, "Shared kit"], [320, "on order"]]),
+      ...keyRow(528, 3),
+      ...keyRow(510, 4),
+    ];
+    expect(tables(itemsToBlocks(items))[0]?.rows.slice(1, 4)).toEqual([
+      ["2", "Topic 2", "Result 2", "R"],
+      ["", "Shared kit", "on order", ""],
+      ["3", "Topic 3", "Result 3", "R"],
+    ]);
+  });
+
+  it("an integer first column that doesn't rise (amounts) is no key: a 2nd header line a row gap below stays header", () => {
+    const items = [
+      ...at(600, [[57, "Qty"], [120, "Item"], [320, "Note"]]),
+      ...at(578, [[120, "(each)"], [320, "(text)"]]),
+      ...at(560, [[57, "12"], [120, "Bolts"], [320, "ok"]]),
+      ...at(542, [[57, "5"], [120, "Nuts"], [320, "ok"]]),
+      ...at(524, [[57, "30"], [120, "Gears"], [320, "low"]]),
+    ];
+    const found = tables(itemsToBlocks(items));
+    expect(found[0]?.header).toEqual(["Qty", "Item (each)", "Note (text)"]);
+    expect(found[0]?.rows.map((r) => r[0])).toEqual(["12", "5", "30"]);
+  });
+
+  it("justified prose split into 2 cells by wide word gaps, around full-width one-cell lines, keeps its reading order (lines straddling the gutter are never rows)", () => {
+    // multi-cell / one-cell / one-cell / multi-cell / one-cell / one-cell / multi-cell: prose, never a run
+    const items = [
+      ...at(600, [[57, "J1a the opening words of"], [300, "J1b this paragraph"]]),
+      ...at(586, [[57, "J2 a line set without wide gaps between its words at all"]]),
+      ...at(572, [[57, "J3 another plain line of the same paragraph here"]]),
+      ...at(558, [[57, "J4a more words that are"], [300, "J4b spread out wide"]]),
+      ...at(544, [[57, "J5 a plain line again with ordinary spacing in it"]]),
+      ...at(530, [[57, "J6 and one more plain line in the paragraph"]]),
+      ...at(516, [[57, "J7a the closing words of"], [300, "J7b the paragraph"]]),
+    ];
+    const blocks = itemsToBlocks(items);
+    expect(tables(blocks)).toHaveLength(0);
+    const all = text(blocks);
+    const order = ["J1a", "J1b", "J2", "J3", "J4a", "J4b", "J5", "J6", "J7a", "J7b"].map((m) => all.indexOf(m));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 });
 
