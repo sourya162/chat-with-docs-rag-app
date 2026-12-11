@@ -5,3 +5,4 @@ uploads
 .env
 *.log
 .model-cache
+scripts
