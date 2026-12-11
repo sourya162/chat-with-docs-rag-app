@@ -59,13 +59,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: "authenticated", email: user.email });
   }, []);
 
-  const register = useCallback(
-    async (email: string, password: string) => {
-      await api.register(email, password);
-      await login(email, password);
-    },
-    [login],
-  );
+  // No auto-login: the user goes back to the Log in tab and signs in with what they just chose.
+  const register = useCallback(async (email: string, password: string) => {
+    await api.register(email, password);
+  }, []);
 
   const logout = useCallback(() => {
     clearToken();

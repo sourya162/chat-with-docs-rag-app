@@ -5,6 +5,8 @@ import { buttonPrimary, card, errorText, input, label } from "./ui";
 
 type Mode = "login" | "register";
 
+export const ACCOUNT_CREATED = "Account created. Log in now.";
+
 export function AuthScreen({ notice }: { notice: string | null }) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<Mode>("login");
@@ -12,6 +14,7 @@ export function AuthScreen({ notice }: { notice: string | null }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
   const emailId = useId();
   const passwordId = useId();
   const hintId = useId();
@@ -19,15 +22,23 @@ export function AuthScreen({ notice }: { notice: string | null }) {
   const switchMode = (next: Mode) => {
     setMode(next);
     setError(null);
+    setSuccess(null);
   };
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); // never a GET: the password must not end up in the URL
     setBusy(true);
     setError(null);
+    setSuccess(null);
     try {
       if (mode === "login") await login(email, password);
-      else await register(email, password);
+      else {
+        await register(email, password);
+        setMode("login");
+        setEmail(email.trim());
+        setPassword("");
+        setSuccess(ACCOUNT_CREATED);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setPassword("");
@@ -58,7 +69,13 @@ export function AuthScreen({ notice }: { notice: string | null }) {
             ))}
           </div>
 
-          {notice && mode === "login" && !error && (
+          {success && mode === "login" && !error && (
+            <p className="mb-4 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-strong" role="status">
+              {success}
+            </p>
+          )}
+
+          {notice && !success && mode === "login" && !error && (
             <p className="mb-4 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-strong" role="status">
               {notice}
             </p>
