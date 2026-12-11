@@ -46,6 +46,11 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - search covers ALL of the user's ready docs, not just one.
 - every search query (vector AND keyword) joins `documents` on `(id, user_id)` with `documents.status = 'ready'`. during a re-upload the old ready chunks and the new processing chunks sit in `chunks` together, and error docs can leave chunks behind. a query on `chunks` alone returns stale or half-ingested text.
 - vector search runs inside a transaction with `SET LOCAL hnsw.iterative_scan = relaxed_order`, then re-sorts the results by distance (relaxed_order can return them slightly out of order). without it, hnsw filters by user_id only after the index scan, so users with few rows get too few results, or none, and we'd wrongly answer "couldn't find this".
+- files: `<uploadsDir>/<userId>/<docId>.pdf`, `storage_path` stored RELATIVE. every fs write/rename/unlink goes through `resolveInside()` in `documents/storage.ts`. the client filename never becomes a path.
+- uploadsDir is injected into `createApp` (`UPLOADS_DIR` constant, no env var). tests use `makeUploadsDir()` (mkdtemp), never `backend/uploads`. fs errors log only code + syscall (`describeForLog`): their message contains the path.
+- PDF = `%PDF-` magic bytes only, never extension or mimetype. every upload failure path must leave nothing in `<uploadsDir>/.tmp` (tests assert `listFiles` is empty).
+- delete order: unlink the file (ENOENT ok), THEN delete the row. a non-uuid, unknown or other user's id all get the same 404.
+- ingestion (step 4) must stop quietly if the file or the row vanishes mid-run (ENOENT, 0-row UPDATE), and on the ready swap must also unlink the old version's file via `resolveInside()`.
 - ingestion is async. document status goes processing -> ready or error. never leave one stuck on processing.
 - chunks must fit the embedding model's max input. bge-small reads 512 tokens, so keep chunks <= 400. check the real limit before setting chunk size, don't assume.
 - the embedding model downloads on first use. bake it into the docker image or cache it in a volume so the reviewer's first run doesn't fail or hang.
