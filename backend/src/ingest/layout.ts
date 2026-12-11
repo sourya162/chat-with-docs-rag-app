@@ -645,7 +645,9 @@ function claimHeaderAbove(
 // ---------- keyed tables ----------
 
 const INT_KEY = /^\d{1,5}[.)]?$/;
-const ID_KEY = /^[A-Za-z]{1,4}[-_]?\d{1,6}$/;
+// an id needs 3+ digits (P001, CS101, REF-123): Q1, H2, FY24 are labels, not keys
+const ID_KEY = /^[A-Za-z]{1,4}[-_]?\d{3,6}$/;
+const isYear = (digits: number): boolean => digits >= 1900 && digits <= 2100;
 const KEYED_MIN_SHARE = 0.6;
 const KEY_GAP_SHARE = 0.85; // a gap under 85% of the usual gap between rows is inside a row (or header)
 const GAP_TIE = 0.5; // pt: gaps this close are equal
@@ -655,9 +657,10 @@ function intKey(cell: string): number | null {
 }
 
 /**
- * Rows whose first cell is a key (a bare integer or a short id like "P001") and that have another cell.
- * The table is keyed if >= 3 rows are, they are >= 60% of the rows with a first cell, and integer keys
- * rise strictly (a column of amounts is not a key). Else null.
+ * Rows whose first cell is a key (a bare integer or a short id like "P001") and that have
+ * another cell. The table is keyed if >= 3 rows are, they are >= 60% of the rows with a first cell, the
+ * keys are unique, integer keys rise strictly (a column of amounts is not a key), and they are not all
+ * years (2019, 2020 or FY2024, FY2025 label periods). Else null.
  */
 function keyedRowIndices(rows: string[][]): number[] | null {
   const keys: number[] = [];
@@ -669,7 +672,10 @@ function keyedRowIndices(rows: string[][]): number[] | null {
     if ((INT_KEY.test(first) || ID_KEY.test(first)) && r.some((c, j) => j > 0 && c !== "")) keys.push(i);
   });
   if (keys.length < MIN_TABLE_ROWS || keys.length < KEYED_MIN_SHARE * withFirst) return null;
-  const ints = keys.map((i) => intKey(rows[i]?.[0] ?? ""));
+  const cells = keys.map((i) => rows[i]?.[0] ?? "");
+  if (new Set(cells).size !== cells.length) return null;
+  if (cells.every((c) => isYear(Number.parseInt(c.replace(/^\D+/, ""), 10)))) return null;
+  const ints = cells.map(intKey);
   if (ints.every((n) => n !== null)) {
     for (let k = 1; k < ints.length; k++) if ((ints[k] ?? 0) <= (ints[k - 1] ?? 0)) return null;
   }

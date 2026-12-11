@@ -284,6 +284,37 @@ describe("keyed tables (first column 1, 2, 3, ...)", () => {
     expect(found[0]?.rows.map((r) => r[0])).toEqual(["12", "5", "30"]);
   });
 
+  // A keyless line 9 pt under the first row (rows 18 pt apart): a keyed table would glue it to that row,
+  // a plain table keeps it as a row of its own. So the row count shows whether the column counted as keys.
+  const labelTable = (labels: string[]): PositionedText[] => [
+    ...at(620, [[57, "Period"], [120, "Sales"], [320, "Notes"]]),
+    ...at(600, [[57, labels[0] ?? ""], [120, "10"], [320, "first"]]),
+    ...at(591, [[120, "(est.)"]]),
+    ...labels.slice(1).flatMap((l, r) => at(582 - r * 18, [[57, l], [120, `${20 + r}`], [320, "next"]])),
+  ];
+
+  it.each([
+    ["Q1..Q4", ["Q1", "Q2", "Q3", "Q4"]],
+    ["H1/H2", ["H1", "H2", "H3"]],
+    ["FY24..FY27", ["FY24", "FY25", "FY26", "FY27"]],
+    ["years 2019..2022", ["2019", "2020", "2021", "2022"]],
+    ["FY2024..FY2026", ["FY2024", "FY2025", "FY2026"]],
+  ])("a first column of period labels (%s) is not a key", (_, labels) => {
+    const rows = tables(itemsToBlocks(labelTable(labels)))[0]?.rows ?? [];
+    expect(rows).toHaveLength(labels.length + 1);
+    expect(rows[1]).toEqual(["", "(est.)", ""]);
+  });
+
+  it("ids with 3+ digits (P001..P004) are keys: the line under the first row joins it", () => {
+    const rows = tables(itemsToBlocks(labelTable(["P001", "P002", "P003", "P004"])))[0]?.rows ?? [];
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toEqual(["P001", "10 (est.)", "first"]);
+  });
+
+  it("repeated ids (A100, A100, A100) are no keys", () => {
+    expect(tables(itemsToBlocks(labelTable(["A100", "A100", "A100", "A100"])))[0]?.rows).toHaveLength(5);
+  });
+
   it("justified prose split into 2 cells by wide word gaps, around full-width one-cell lines, keeps its reading order (lines straddling the gutter are never rows)", () => {
     // multi-cell / one-cell / one-cell / multi-cell / one-cell / one-cell / multi-cell: prose, never a run
     const items = [
