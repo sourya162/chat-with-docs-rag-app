@@ -30,7 +30,7 @@ import {
   scatteredCharsPdf,
   tablePdf,
 } from "./fixtures/pdfs.js";
-import { TEST_AUTH, type TestApp, listFiles, makeUploadsDir, multipart, removeDir, request, startTestApp, fakeSearch } from "./helpers.js";
+import { TEST_AUTH, type TestApp, listFiles, makeUploadsDir, multipart, removeDir, request, startTestApp, fakeSearch, unusedGenerator } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
 assertIsTestDatabase(TEST_DATABASE_URL);
@@ -60,7 +60,7 @@ beforeAll(async () => {
   tokenizer = await loadBgeTokenizer();
   uploadsDir = await makeUploadsDir();
   queue = createIngestionQueue(ingestDeps());
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion: queue, search: fakeSearch() });
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion: queue, search: fakeSearch(), generator: unusedGenerator() });
 });
 
 beforeEach(async () => {
@@ -72,7 +72,7 @@ beforeEach(async () => {
   embedder = createFakeEmbedder();
   modelsFail = false;
   queue = createIngestionQueue(ingestDeps());
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion: queue, search: fakeSearch() });
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion: queue, search: fakeSearch(), generator: unusedGenerator() });
   for (const spy of consoleSpies) spy.mockClear();
 });
 

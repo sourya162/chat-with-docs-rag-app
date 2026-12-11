@@ -6,6 +6,7 @@ import { type AppDeps, createApp } from "../src/app.js";
 import type { AuthConfig } from "../src/config.js";
 import type { IngestJob, IngestionScheduler } from "../src/ingest/queue.js";
 import type { SearchDeps } from "../src/search/routes.js";
+import type { AnswerGenerator, AnswerPrompt } from "../src/services/generation.js";
 import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import { createFakeEmbedder } from "./fakeEmbedder.js";
 
@@ -26,6 +27,35 @@ export function recordingIngestion(): IngestionScheduler & { jobs: IngestJob[] }
 export function fakeSearch(): SearchDeps["search"] {
   const embedder = createFakeEmbedder();
   return { loadModels: async () => ({ tokenizer: await loadBgeTokenizer(), embedder }) };
+}
+
+/** For tests that never reach /chat generation: fails loudly if called. */
+export function unusedGenerator(): AnswerGenerator {
+  return {
+    generateAnswer: async () => {
+      throw new Error("unusedGenerator: this test must not call the answer model");
+    },
+  };
+}
+
+export interface FakeGenerator extends AnswerGenerator {
+  /** Every prompt received, in order. */
+  prompts: AnswerPrompt[];
+  /** What the next call returns (or does). Default: "". */
+  reply: (prompt: AnswerPrompt) => Promise<string>;
+}
+
+/** Captures prompts; the test sets `reply` per scenario. */
+export function fakeGenerator(): FakeGenerator {
+  const fake: FakeGenerator = {
+    prompts: [],
+    reply: async () => "",
+    generateAnswer: async (prompt) => {
+      fake.prompts.push(prompt);
+      return fake.reply(prompt);
+    },
+  };
+  return fake;
 }
 
 export interface TestApp {

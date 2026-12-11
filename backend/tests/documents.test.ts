@@ -16,7 +16,7 @@ import {
   removeDir,
   request,
   startTestApp,
-  fakeSearch,
+  fakeSearch, unusedGenerator,
 } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
@@ -35,7 +35,7 @@ let ingestion = recordingIngestion();
 beforeAll(async () => {
   await runMigrations(pool);
   uploadsDir = await makeUploadsDir();
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion, search: fakeSearch() });
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion, search: fakeSearch(), generator: unusedGenerator() });
 });
 
 beforeEach(async () => {
@@ -44,7 +44,7 @@ beforeEach(async () => {
   uploadsDir = await makeUploadsDir();
   await app.close();
   ingestion = recordingIngestion();
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion, search: fakeSearch() });
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion, search: fakeSearch(), generator: unusedGenerator() });
 });
 
 afterAll(async () => {

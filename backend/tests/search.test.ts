@@ -19,7 +19,7 @@ import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import { INGEST_REASONS } from "../src/ingest/errors.js";
 import type { SearchResult } from "../src/retrieval/rrf.js";
 import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
-import { TEST_AUTH, type TestApp, recordingIngestion, request, startTestApp } from "./helpers.js";
+import { TEST_AUTH, type TestApp, recordingIngestion, request, startTestApp, unusedGenerator } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
 assertIsTestDatabase(TEST_DATABASE_URL);
@@ -364,6 +364,7 @@ describe("GET /search", () => {
           return { tokenizer: await loadBgeTokenizer(), embedder };
         },
       },
+      generator: unusedGenerator(),
     });
   });
 

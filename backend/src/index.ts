@@ -7,6 +7,7 @@ import { createBgeEmbedder, loadBgeTokenizer, warmBgeModel } from "./embedding/b
 import type { EmbeddingModels } from "./embedding/types.js";
 import { createIngestionQueue } from "./ingest/createIngestion.js";
 import { INGEST_REASONS } from "./ingest/errors.js";
+import { type AnswerGenerator, generateAnswer } from "./services/generation.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -36,7 +37,10 @@ async function main(): Promise<void> {
   );
 
   const search = { loadModels };
-  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion, search });
+  // Document text goes to Gemini's free tier (may be used to improve Google's products): test documents only.
+  const geminiDeps = { apiKey: config.geminiApiKey, model: config.answerModel };
+  const generator: AnswerGenerator = { generateAnswer: (prompt) => generateAnswer(prompt, geminiDeps) };
+  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion, search, generator });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);
   });

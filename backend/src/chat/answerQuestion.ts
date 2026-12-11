@@ -1,0 +1,72 @@
+// POST /chat orchestration: search -> confidence gate -> prompt -> generate -> validate -> ground -> save.
+// Every "not sure" path ends in NOT_FOUND_ANSWER with no citations. Citations are built from OUR
+// search results; the model's text only decides WHICH of them it cited.
+// Logs: counts, reason codes and ms only. Never the question, the answer or chunk text.
+import type pg from "pg";
+import { SEARCH_TOP_K, SNIPPET_CHARS } from "../config.js";
+import { type ChatCitation, saveExchange, searchChunks } from "../db/queries.js";
+import type { Embedder } from "../embedding/types.js";
+import type { SearchResult } from "../retrieval/rrf.js";
+import type { AnswerGenerator } from "../services/generation.js";
+import { validateAnswer } from "./citations.js";
+import { isConfident } from "./confidence.js";
+import { numbersAreGrounded } from "./grounding.js";
+import { NOT_FOUND_ANSWER, buildPrompt } from "./prompt.js";
+
+export interface ChatAnswer {
+  found: boolean;
+  answer: string;
+  citations: ChatCitation[];
+}
+
+type NotFoundReason = "no_results" | "weak_evidence" | "no_valid_citation" | "ungrounded_number" | "cited_document_gone";
+
+function toCitation(n: number, r: SearchResult): ChatCitation {
+  return {
+    n,
+    documentId: r.documentId,
+    filename: r.filename,
+    version: r.version,
+    page: r.page,
+    snippet: [...r.content].slice(0, SNIPPET_CHARS).join(""),
+  };
+}
+
+export async function answerQuestion(
+  deps: { pool: pg.Pool; generator: AnswerGenerator },
+  embedder: Embedder,
+  userId: string,
+  question: string,
+): Promise<ChatAnswer> {
+  const started = Date.now();
+  const results = await searchChunks(deps.pool, userId, question, await embedder.embedQuery(question), SEARCH_TOP_K);
+
+  const notFound = async (reason: NotFoundReason): Promise<ChatAnswer> => {
+    await saveExchange(deps.pool, userId, { question, answer: NOT_FOUND_ANSWER, citations: [] });
+    console.log(`[chat] not found reason=${reason} sources=${results.length} ms=${Date.now() - started}`);
+    return { found: false, answer: NOT_FOUND_ANSWER, citations: [] };
+  };
+
+  if (results.length === 0) return notFound("no_results");
+  // Gate BEFORE any LLM call: weak evidence never reaches the model.
+  if (!isConfident(results)) return notFound("weak_evidence");
+
+  // AnswerServiceError propagates: the route turns it into 503 and nothing is saved.
+  const text = await deps.generator.generateAnswer(buildPrompt(question, results));
+
+  const check = validateAnswer(text, results.length);
+  if (!check.found) return notFound("no_valid_citation");
+  const cited = check.cited.map((n) => {
+    const r = results[n - 1];
+    if (!r) throw new Error("validateAnswer let through a number outside the sources"); // unreachable
+    return { n, r };
+  });
+  if (!numbersAreGrounded(text, cited.map(({ r }) => r.content), question)) return notFound("ungrounded_number");
+
+  const citations = cited.map(({ n, r }) => toCitation(n, r));
+  const saved = await saveExchange(deps.pool, userId, { question, answer: text, citations });
+  if (!saved.saved) return notFound(saved.reason);
+
+  console.log(`[chat] answered sources=${results.length} cited=${citations.length} ms=${Date.now() - started}`);
+  return { found: true, answer: text, citations };
+}
