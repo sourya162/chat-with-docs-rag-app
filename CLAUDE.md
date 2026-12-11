@@ -52,7 +52,7 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - delete order: unlink the file (ENOENT ok), THEN delete the row. a non-uuid, unknown or other user's id all get the same 404.
 - ingestion (step 4) must stop quietly if the file or the row vanishes mid-run (ENOENT, 0-row UPDATE), and on the ready swap must also unlink the old version's file via `resolveInside()`.
 - ingestion is async. document status goes processing -> ready or error. never leave one stuck on processing.
-- chunks must fit the embedding model's max input. bge-small reads 512 tokens, so keep chunks <= 400. check the real limit before setting chunk size, don't assume.
+- untrusted PDFs are bounded by caps in `config.ts`: <= 20k text items per page (checked before layout), <= 5k chunks per doc, 15-min job deadline (checked between steps, raced only against non-DB awaits; it can't stop sync code or bound memory, so layout must stay ~O(n log n), guarded by a worker-terminated test in `layout.test.ts`).
 - the embedding model downloads on first use. bake it into the docker image or cache it in a volume so the reviewer's first run doesn't fail or hang.
 - gemini free tier rate-limits (429). retry with backoff, then return a clear error to the user. never fake an answer.
 - gemini free tier may use prompts to improve google's products. test documents only, never real private ones. say this in the README risks.
