@@ -40,7 +40,8 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 3. every answer cites doc + page + short quote. if the best match is too weak, say "couldn't find this in your documents" and skip the LLM call. wrong answer is worse than no answer.
 4. re-uploading the same filename supersedes the old one: old chunks + embeddings are deleted, only the latest version is searchable.
 5. delete is a hard delete: file, document row, chunks, embeddings, chat history.
-6. tables stay whole, as markdown. only a table over the 400-token chunk budget is split, between whole rows, with the header repeated on every piece (a single row over budget is the one case cut by words, header kept). every chunk keeps its page number, chunks never span pages.
+6. tables stay whole, as markdown. only a table over the 400-token chunk budget is split, between whole rows, with the caption + header repeated on every piece (a single row over budget is the one case cut by words, header kept). every chunk keeps its page number, chunks never span pages.
+   table layout (`layout.ts`): header = leading rows with no numeric-like cell, merged per column (none -> aligned header fragments right above, else empty; never a promoted data row; a bare year is header). caption = standalone line <= 120 chars right above (`Table: ...`). one-cell lines between rows = section rows; a line straddling a column gutter ends the table. "Page N of M" and running edge lines (2+ pages, two-pass ingest) are dropped, but never a line with a numeric cell.
 
 ## gotchas
 - search covers ALL of the user's ready docs, not just one.
