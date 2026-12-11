@@ -1,0 +1,35 @@
+# How env reaches the containers:
+#   backend: `env_file: .env` injects every variable from .env into the container.
+#   compose: also reads .env automatically for ${...} interpolation in THIS file (only BACKEND_PORT).
+#   db:      literal, local-only credentials below. It never sees .env (no Gemini key, no JWT secret).
+services:
+  db:
+    image: pgvector/pgvector:0.8.0-pg16
+    environment:
+      POSTGRES_USER: ragapp
+      POSTGRES_PASSWORD: ragapp
+      POSTGRES_DB: ragapp
+    ports:
+      - "127.0.0.1:5433:5432"   # host-only; 5433 avoids clashing with a local Postgres. Used by npm test.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ragapp -d ragapp -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    env_file: .env
+    ports:
+      - "${BACKEND_PORT:-4000}:${BACKEND_PORT:-4000}"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
