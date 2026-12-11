@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANSWER_BACKOFF_MS, ANSWER_MAX_ATTEMPTS } from "../src/config.js";
 import { type AnswerPrompt, AnswerServiceError, type GeminiDeps, generateAnswer } from "../src/services/generation.js";
 
-const KEY = "AIzaTEST-secret-key-do-not-log-0123456789";
+const KEY = "test-key-not-real-0000000000";
 const PROMPT: AnswerPrompt = { system: "SYSTEM-RULES-xyz", user: "USER-SOURCES-and-QUESTION-xyz" };
 
 interface Call {
