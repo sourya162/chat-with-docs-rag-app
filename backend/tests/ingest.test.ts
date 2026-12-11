@@ -609,3 +609,69 @@ describe("resource limits", () => {
     expect((await docState(id))?.status).toBe("error");
   });
 });
+
+describe("failure cleanup survives DB blips", () => {
+  /** Make the next `n` statements of `op` on `table` fail inside Postgres (a sequence survives the RAISE's rollback). */
+  async function failNext(table: "chunks" | "documents", op: "DELETE" | "UPDATE", n: number): Promise<() => Promise<void>> {
+    await pool.query("DROP SEQUENCE IF EXISTS test_blip_seq");
+    await pool.query("CREATE SEQUENCE test_blip_seq");
+    await pool.query(`CREATE OR REPLACE FUNCTION test_blip() RETURNS trigger AS $$
+      BEGIN
+        IF nextval('test_blip_seq') <= ${n} THEN RAISE EXCEPTION 'injected blip'; END IF;
+        RETURN NULL;
+      END $$ LANGUAGE plpgsql`);
+    await pool.query(`CREATE TRIGGER test_blip BEFORE ${op} ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION test_blip()`);
+    return async () => {
+      await pool.query(`DROP TRIGGER IF EXISTS test_blip ON ${table}`);
+      await pool.query("DROP FUNCTION IF EXISTS test_blip()");
+      await pool.query("DROP SEQUENCE IF EXISTS test_blip_seq");
+    };
+  }
+
+  function failOnPageTwo(): void {
+    embedder = createFakeEmbedder(async (call) => {
+      if (call === 1) throw new Error("embed failed");
+    });
+  }
+
+  it("chunk cleanup fails twice, then works: row 'error', partial chunks gone", async () => {
+    failOnPageTwo();
+    const user = await createUser();
+    const id = await processingDoc(user.id, "blip.pdf", await multiPagePdf(3));
+    const restore = await failNext("chunks", "DELETE", 2);
+    try {
+      expect(await ingestDocument(ingestDeps(), { documentId: id, userId: user.id })).toEqual({ status: "error", reason: "failed" });
+    } finally {
+      await restore();
+    }
+    expect(await docState(id)).toEqual({ status: "error", error_message: INGEST_REASONS.failed, page_count: null });
+    expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("marking 'error' fails twice, then works: never left in 'processing'", async () => {
+    failOnPageTwo();
+    const user = await createUser();
+    const id = await processingDoc(user.id, "blip2.pdf", await multiPagePdf(3));
+    const restore = await failNext("documents", "UPDATE", 2);
+    try {
+      await ingestDocument(ingestDeps(), { documentId: id, userId: user.id });
+    } finally {
+      await restore();
+    }
+    expect((await docState(id))?.status).toBe("error");
+    expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("chunk cleanup failing every time still marks the row 'error' (leftovers are not searchable)", async () => {
+    failOnPageTwo();
+    const user = await createUser();
+    const id = await processingDoc(user.id, "blip3.pdf", await multiPagePdf(3));
+    const restore = await failNext("chunks", "DELETE", 100);
+    try {
+      await ingestDocument(ingestDeps(), { documentId: id, userId: user.id });
+    } finally {
+      await restore();
+    }
+    expect((await docState(id))?.status).toBe("error");
+  });
+});

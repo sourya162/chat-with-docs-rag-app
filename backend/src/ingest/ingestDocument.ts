@@ -92,6 +92,25 @@ function safeErrorTag(err: unknown): string {
   return `${err.name}${code}`;
 }
 
+const CLEANUP_DELAYS_MS = [50, 200, 800]; // 4 attempts, ~1 s in total
+
+/** Retry a cleanup step through a short DB blip. Returns false (and logs the error tag) if every attempt failed. */
+async function withRetries(documentId: string, step: string, fn: () => Promise<unknown>): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fn();
+      return true;
+    } catch (err) {
+      const delay = CLEANUP_DELAYS_MS[attempt];
+      if (delay === undefined) {
+        console.error(`[ingest] ${documentId} ${step} failed after ${attempt + 1} attempts: ${safeErrorTag(err)}`);
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
 export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<IngestOutcome> {
   const { pool, uploadsDir } = deps;
   const { documentId, userId } = job;
@@ -163,14 +182,16 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
   } catch (err) {
     if (err instanceof DocumentGone) {
       // Deleted mid-run: the delete's cascade already removed any chunks we inserted; this is belt and braces.
-      await deleteChunksForDocument(pool, userId, documentId);
+      await withRetries(documentId, "chunk cleanup", () => deleteChunksForDocument(pool, userId, documentId));
       console.log(`[ingest] ${documentId} stopped: document deleted mid-run`);
       return { status: "gone" };
     }
     const reason: IngestReason = err instanceof IngestError ? err.reason : "failed";
     if (!(err instanceof IngestError)) console.error(`[ingest] ${documentId} unexpected failure: ${safeErrorTag(err)}`);
-    await deleteChunksForDocument(pool, userId, documentId);
-    await markDocumentError(pool, userId, documentId, INGEST_REASONS[reason]);
+    // Independent steps, each retried: even if chunk cleanup keeps failing, the row must not stay 'processing'
+    // (non-ready chunks are never searched, and restart recovery deletes leftovers).
+    await withRetries(documentId, "chunk cleanup", () => deleteChunksForDocument(pool, userId, documentId));
+    await withRetries(documentId, "mark error", () => markDocumentError(pool, userId, documentId, INGEST_REASONS[reason]));
     console.log(`[ingest] ${documentId} error: reason=${reason} ms=${Date.now() - started}`);
     return { status: "error", reason };
   } finally {
