@@ -1,0 +1,151 @@
+// Synthetic test PDFs, generated with pdfkit at test time (no binary fixtures in git).
+// pdfkit coordinates: origin top-left, y grows downwards; text(x, y) places the line's top at y.
+// Each fixture embeds MARKER-* strings so tests can check text never reaches the logs.
+import { randomBytes } from "node:crypto";
+import PDFDocument from "pdfkit";
+
+type Doc = InstanceType<typeof PDFDocument>;
+
+function render(draw: (doc: Doc) => void, options: PDFKit.PDFDocumentOptions = {}): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 40, ...options });
+    const parts: Buffer[] = [];
+    doc.on("data", (chunk: Buffer) => parts.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(parts)));
+    doc.on("error", reject);
+    doc.font("Helvetica");
+    draw(doc);
+    doc.end();
+  });
+}
+
+function line(doc: Doc, text: string, x: number, y: number, size = 10, opts: PDFKit.Mixins.TextOptions = {}): void {
+  doc.fontSize(size).text(text, x, y, { lineBreak: false, ...opts });
+}
+
+// ---------- table ----------
+export const TABLE_HEADER = ["Region", "Q1 2024", "Q2 2024", "Q3 2024"];
+export const TABLE_ROWS = [
+  ["North", "1,200", "1,350", "1,410"],
+  ["South", "980", "1,020", "1,105"],
+  ["East", "1,560", "1,610", "1,700"],
+  ["West", "870", "910", "955"],
+  ["Central", "1,230", "1,190", "1,260"],
+  ["Online", "2,450", "2,980", "3,310"],
+];
+const TABLE_X = [72, 200, 280, 360];
+
+/** Page 1: prose, a 4-column table (numbers right-aligned), prose. Page 2: prose only. */
+export function tablePdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Quarterly results by region. MARKER-PROSE-1 Revenue grew in every region except Central.", 72, 72);
+    [TABLE_HEADER, ...TABLE_ROWS].forEach((row, r) => {
+      const y = 120 + r * 14;
+      row.forEach((cell, c) => {
+        if (c === 0) line(doc, cell, TABLE_X[0] ?? 0, y);
+        else line(doc, cell, TABLE_X[c] ?? 0, y, 10, { width: 60, align: "right" });
+      });
+    });
+    line(doc, "Online sales are reported separately from the physical regions. MARKER-PROSE-2", 72, 250);
+    doc.addPage();
+    line(doc, "Appendix. MARKER-PAGE-2 All figures are in thousands of euros.", 72, 72);
+  });
+}
+
+// ---------- big table ----------
+export const BIG_TABLE_HEADER = ["ID", "Product name", "Units", "Revenue"];
+export function bigTableRows(n: number): string[][] {
+  return Array.from({ length: n }, (_, i) => {
+    const id = String(i + 1).padStart(3, "0");
+    return [`P${id}`, `Widget model ${i + 1}`, String(100 + i * 7), `${(4560 + i * 131).toLocaleString("en-US")}.00`];
+  });
+}
+
+/** One page, one 4-column table with `rows` data rows (small font so 80 rows fit). */
+export function bigTablePdf(rows = 80): Promise<Buffer> {
+  const xs = [40, 110, 300, 400];
+  return render((doc) => {
+    [BIG_TABLE_HEADER, ...bigTableRows(rows)].forEach((row, r) => {
+      row.forEach((cell, c) => line(doc, cell, xs[c] ?? 0, 30 + r * 9, 7));
+    });
+  });
+}
+
+// ---------- two-column prose ----------
+const WORDS =
+  "the committee reviewed the annual budget and agreed that spending on infrastructure should rise while administrative costs fall over the next three years according to the plan".split(
+    " ",
+  );
+
+function proseLines(count: number, first: string, last: string): string[] {
+  const out: string[] = [];
+  let w = 0;
+  for (let i = 0; i < count; i++) {
+    const words: string[] = [];
+    while (words.join(" ").length < 38) words.push(WORDS[w++ % WORDS.length] ?? "");
+    out.push(words.join(" "));
+  }
+  out[0] = `${first} ${out[0]}`;
+  out[count - 1] = `${out[count - 1]} ${last}`;
+  return out;
+}
+
+/** A newspaper-style page: two columns of running prose. Must NOT be read as a table. */
+export function twoColumnPdf(): Promise<Buffer> {
+  return render((doc) => {
+    const left = proseLines(25, "LEFTSTART", "LEFTEND");
+    const right = proseLines(25, "RIGHTSTART", "RIGHTEND");
+    left.forEach((text, i) => line(doc, text, 50, 72 + i * 13, 9));
+    right.forEach((text, i) => line(doc, text, 310, 72 + i * 13, 9));
+  });
+}
+
+// ---------- pages ----------
+export function multiPagePdf(pages = 3): Promise<Buffer> {
+  return render((doc) => {
+    for (let p = 1; p <= pages; p++) {
+      if (p > 1) doc.addPage();
+      line(doc, `This is page ${p}. MARKER-PAGE-${p} It has a short paragraph of text.`, 72, 72);
+      line(doc, `The second line of page ${p} mentions revenue and costs.`, 72, 86);
+    }
+  });
+}
+
+export function manyPagesPdf(pages: number): Promise<Buffer> {
+  return render((doc) => {
+    for (let p = 1; p <= pages; p++) {
+      if (p > 1) doc.addPage();
+      line(doc, `Page ${p}`, 72, 72);
+    }
+  });
+}
+
+/** One long prose page: several hundred tokens, so it needs several chunks. */
+export function longProsePdf(lines = 60): Promise<Buffer> {
+  return render((doc) => {
+    for (let i = 0; i < lines; i++) {
+      line(doc, `Sentence ${i + 1} explains that regional revenue changed because of pricing. MARKER-LONG`, 40, 40 + i * 12, 8);
+    }
+  });
+}
+
+// ---------- failure cases ----------
+/** Like a scanned page: drawing only, no text layer. */
+export function scannedPdf(): Promise<Buffer> {
+  return render((doc) => {
+    doc.rect(72, 72, 300, 400).fill("#888888");
+  });
+}
+
+export function encryptedPdf(): Promise<Buffer> {
+  return render((doc) => line(doc, "Secret content MARKER-ENCRYPTED", 72, 72), {
+    userPassword: "secret",
+    ownerPassword: "owner-secret",
+    pdfVersion: "1.7",
+  });
+}
+
+/** Starts with %PDF- (passes the upload check) but is garbage. */
+export function corruptPdf(): Buffer {
+  return Buffer.concat([Buffer.from("%PDF-1.4\n%garbage\n"), randomBytes(2048)]);
+}
