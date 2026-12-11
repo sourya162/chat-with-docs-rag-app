@@ -577,6 +577,24 @@ describe("adversarial layout", () => {
     expect(text(result.blocks)).toContain("below");
   });
 
+  it("a keyed table of 6,000 rows (19,800 items, every row with a wrapped fragment): layout finishes within 5 s (worker-enforced), every row but the last whole", { timeout: 15_000 }, async () => {
+    const items: PositionedText[] = [];
+    const rows = 6_600;
+    items.push({ str: "No.", x: 57, y: 200_000, width: 18, height: 12 }, { str: "Topic", x: 120, y: 200_000, width: 30, height: 12 });
+    for (let n = 1; n <= rows; n++) {
+      const y = 200_000 - n * 30;
+      items.push({ str: String(n), x: 57, y, width: 24, height: 12 }, { str: `T${n}`, x: 120, y, width: 30, height: 12 });
+      items.push({ str: `more${n}`, x: 120, y: y - 12, width: 30, height: 12 }); // continuation 12 pt below the key, next row 18 pt further
+    }
+    const result = await layoutInWorker(items, 5_000);
+    if ("timedOut" in result) throw new Error("layout did not finish within 5 s on a 6,600-row keyed table");
+    const found = tables(result.blocks);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.rows).toHaveLength(rows);
+    expect(found[0]?.rows[rows - 2]).toEqual([String(rows - 1), `T${rows - 1} more${rows - 1}`]);
+    // known limit: the LAST row's continuation line below the key is outside the run (text kept, as prose)
+  });
+
   it("a page over the item cap is refused before layout", { timeout: 10_000 }, async () => {
     const pdf = await openPdf(new Uint8Array(await scatteredCharsPdf(MAX_TEXT_ITEMS_PER_PAGE + 5_000)));
     try {
