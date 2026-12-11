@@ -1,7 +1,7 @@
 // Real tokenizer + embedder: Xenova/bge-small-en-v1.5 via @xenova/transformers (quantized), fully local.
 // The model downloads on first use into MODEL_CACHE_DIR (step 10 bakes it into the image).
 import { AutoTokenizer, env, pipeline } from "@xenova/transformers";
-import { EMBEDDING_DIMS, EMBEDDING_MODEL, MODEL_CACHE_DIR, MODEL_MAX_TOKENS } from "../config.js";
+import { BGE_QUERY_PREFIX, EMBEDDING_DIMS, EMBEDDING_MODEL, MODEL_CACHE_DIR, MODEL_MAX_TOKENS } from "../config.js";
 import type { Embedder, Tokenizer } from "./types.js";
 
 env.cacheDir = MODEL_CACHE_DIR;
@@ -50,7 +50,7 @@ export function createBgeEmbedder(
   tokenizer: Tokenizer,
   getExtractor: () => Promise<Extractor> = loadExtractor,
 ): Embedder {
-  return {
+  const embedder: Embedder = {
     async embed(texts) {
       if (texts.length === 0) return [];
       for (const text of texts) {
@@ -65,7 +65,13 @@ export function createBgeEmbedder(
       }
       return vectors;
     },
+    async embedQuery(text) {
+      const [vector] = await embedder.embed([BGE_QUERY_PREFIX + text]);
+      if (!vector) throw new Error("embedQuery: no vector returned");
+      return vector;
+    },
   };
+  return embedder;
 }
 
 /** Start loading the model in the background (server boot), so the first upload doesn't pay for it. */

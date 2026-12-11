@@ -1,6 +1,6 @@
 // Default suite: the REAL bge tokenizer (small, cached in .model-cache) + fakes. No model weights loaded.
 import { describe, expect, it } from "vitest";
-import { EMBEDDING_DIMS, MODEL_MAX_TOKENS } from "../src/config.js";
+import { BGE_QUERY_PREFIX, EMBEDDING_DIMS, MODEL_MAX_TOKENS } from "../src/config.js";
 import { type Extractor, createBgeEmbedder, loadBgeTokenizer } from "../src/embedding/bge.js";
 import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
 
@@ -33,6 +33,22 @@ describe("bge embedder guard", () => {
     const tok = await loadBgeTokenizer();
     const bad: Extractor = async () => ({ dims: [1, 10], tolist: () => [[1, 2, 3]] });
     await expect(createBgeEmbedder(tok, async () => bad).embed(["x"])).rejects.toThrow(/expected 1 x 384/);
+  });
+});
+
+describe("bge query prefix", () => {
+  it("embedQuery prepends the bge query instruction; embed (documents) does not", async () => {
+    const tok = await loadBgeTokenizer();
+    const seen: string[][] = [];
+    const extractor: Extractor = async (texts) => {
+      seen.push(texts);
+      return { dims: [texts.length, EMBEDDING_DIMS], tolist: () => texts.map(fakeVector) };
+    };
+    const embedder = createBgeEmbedder(tok, async () => extractor);
+    await embedder.embed(["a passage"]);
+    const q = await embedder.embedQuery("what is revenue?");
+    expect(seen).toEqual([["a passage"], [`${BGE_QUERY_PREFIX}what is revenue?`]]);
+    expect(q).toEqual(fakeVector(`${BGE_QUERY_PREFIX}what is revenue?`));
   });
 });
 

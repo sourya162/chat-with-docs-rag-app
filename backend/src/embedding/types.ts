@@ -8,4 +8,6 @@ export interface Tokenizer {
 export interface Embedder {
   /** One L2-normalized 384-dim vector per input, same order. Must refuse (throw) rather than truncate. */
   embed(texts: string[]): Promise<number[][]>;
+  /** One vector for a search query. The real model prepends BGE_QUERY_PREFIX; documents never get it. */
+  embedQuery(text: string): Promise<number[]>;
 }

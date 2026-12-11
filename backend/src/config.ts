@@ -49,6 +49,18 @@ export const MAX_CHUNKS_PER_DOCUMENT = 5_000;
 /** Wall-clock budget for one ingestion job; checked between steps and raced against every awaited step. */
 export const JOB_DEADLINE_MS = 15 * 60_000;
 
+// ---------- retrieval: constants on purpose, NOT env vars ----------
+/** bge-small's instruction for short queries -> passages. Queries only; documents are embedded as-is. */
+export const BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
+/** Reciprocal rank fusion constant: score = sum over searches of 1 / (RRF_K + rank). */
+export const RRF_K = 60;
+/** Candidates taken from EACH search (vector, keyword) before fusion. */
+export const SEARCH_CANDIDATES = 30;
+/** Fused chunks returned to the caller. */
+export const SEARCH_TOP_K = 8;
+/** Longest accepted question, in code points. */
+export const MAX_QUERY_CHARS = 500;
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
   const read = (name: string): string => {

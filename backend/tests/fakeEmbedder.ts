@@ -21,6 +21,8 @@ export function fakeVector(text: string): number[] {
 export interface FakeEmbedder extends Embedder {
   calls: number;
   texts: number;
+  /** Texts passed to embedQuery, in order. */
+  queries: string[];
 }
 
 /**
@@ -31,11 +33,17 @@ export function createFakeEmbedder(beforeEmbed?: (callIndex: number) => Promise<
   const fake: FakeEmbedder = {
     calls: 0,
     texts: 0,
+    queries: [],
     async embed(texts) {
       const index = fake.calls++;
       fake.texts += texts.length;
       if (beforeEmbed) await beforeEmbed(index);
       return texts.map(fakeVector);
+    },
+    // No prefix: a query equal to a chunk's content gets exactly that chunk's vector (similarity 1).
+    async embedQuery(text) {
+      fake.queries.push(text);
+      return fakeVector(text);
     },
   };
   return fake;
