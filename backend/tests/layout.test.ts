@@ -10,6 +10,7 @@ import {
   CROSS_REFERENCE,
   FIRST_HEADER,
   FIRST_ROWS,
+  KEYED_CAPTION,
   KEYED_HEADER,
   KEYED_PAGE1_ROWS,
   TOP_ALIGNED_HEADER,
@@ -175,7 +176,7 @@ describe("wrapped cells (vertically centred)", () => {
     const found = tables(page1 ?? []);
     expect(found[0]?.header).toEqual(KEYED_HEADER);
     const rows = keyedRows();
-    for (const n of [1, 3, 6, 10]) expect(found[0]?.rows).toContainEqual(keyedRowCells(rows[n - 1] as (typeof rows)[number]));
+    for (const n of [1, 3, 11, 21]) expect(found[0]?.rows).toContainEqual(keyedRowCells(rows[n - 1] as (typeof rows)[number]));
     expect(found[0]?.rows.some((r) => r[0] === "" && r[2] === "stage 1")).toBe(false); // no torn-off fragment row
   });
 });
@@ -321,6 +322,12 @@ describe("table edges", () => {
     // a line a blank line above is no caption
     const [plain] = await pagesOf(await tablePdf());
     expect(tables(plain ?? [])[0]?.caption).toBeUndefined();
+  });
+
+  it("a line in a larger font right under a list's short last line, 31 pt above the header, is the caption (trailing ':' dropped)", async () => {
+    const [page1] = await pagesOf(await keyedTablePdf());
+    expect(tables(page1 ?? [])[0]?.caption).toBe(KEYED_CAPTION);
+    expect(text(page1 ?? [])).toContain(`${KEYED_CAPTION}:`); // still in the prose too
   });
 
   it("the last line of a paragraph directly above a table is prose, not a caption", async () => {

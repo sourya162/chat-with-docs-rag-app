@@ -717,17 +717,24 @@ function asKeyedTable(lines: Line[], rows: string[][], keys: number[], bands: Co
   };
 }
 
+const CAPTION_GAP_EM = 3; // tables often have extra space above them: up to 3 font sizes or 2 row pitches
+const CAPTION_GAP_PITCHES = 2;
+const HEADING_SIZE_STEP = 0.5; // pt: a line in a larger font than the one above starts something new
+
 /**
- * The nearest line directly above the table, if it is a short line of its own (not the last line of a
- * paragraph: the line above it is a paragraph break away). It stays in the prose too.
+ * The nearest line above the table (within 3 font sizes or 2 row pitches), if it is a short line of its own:
+ * a paragraph break below the line above it, or a larger font than that line (a heading right under a
+ * list), not the last line of a paragraph. A trailing ':' is dropped. It stays in the prose too.
  */
 function captionAbove(above: readonly Line[], index: number, top: Line | undefined, pitch: number): string | undefined {
   const line = above[index];
-  if (!line || !top || !isDirectlyAbove(line, top, pitch)) return undefined;
+  if (!line || !top) return undefined;
+  const gap = line.bottom - top.top;
+  if (gap <= 0 || gap > Math.max(CAPTION_GAP_EM * Math.max(line.size, top.size), CAPTION_GAP_PITCHES * pitch)) return undefined;
   const prev = above[index - 1];
-  if (prev && !isParagraphBreak(prev, line)) return undefined;
-  const text = line.cells.map((c) => c.text).join(" ");
-  return text.length <= MAX_CAPTION_CHARS ? text : undefined;
+  if (prev && !isParagraphBreak(prev, line) && line.size < prev.size + HEADING_SIZE_STEP) return undefined;
+  const text = line.cells.map((c) => c.text).join(" ").replace(/\s*:\s*$/, "");
+  return text !== "" && text.length <= MAX_CAPTION_CHARS ? text : undefined;
 }
 
 function medianPitch(lines: Line[]): number {

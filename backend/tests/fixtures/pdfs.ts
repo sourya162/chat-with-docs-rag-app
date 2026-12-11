@@ -484,8 +484,9 @@ export function keyedRows(): KeyedRow[] {
     const n = i + 1;
     let subject = [`Subject area ${n}`];
     let result = [`Describe part ${n}`];
-    if (n % 5 === 1) result = ["Explain the main ideas of", `stage ${n}`];
-    if (n % 7 === 3) subject = ["Signals, Filters, Buffers &", `Queues ${n}`];
+    // mostly one-line rows (median row pitch 18, as in the real document)
+    if (n % 10 === 1) result = ["Explain the main ideas of", `stage ${n}`];
+    if (n === 3 || n === 24 || n === 31) subject = ["Signals, Filters, Buffers &", `Queues ${n}`];
     if (n === 12 || n === 13) subject = ["Storage layers and", "replication methods", `for site ${n}`];
     if (n === KEYED_PAGE1_ROWS) result = ["Compare the four styles,", "then pick one"];
     return { key: String(n), subject, result, ref: `REF-${Math.ceil(n / 10)}` };
