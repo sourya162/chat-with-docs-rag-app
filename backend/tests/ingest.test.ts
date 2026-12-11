@@ -1,12 +1,12 @@
 // Ingestion end to end: HTTP upload -> real queue -> pdfjs -> chunker (REAL bge tokenizer) -> FAKE embedder -> ragapp_test.
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHUNK_MAX_TOKENS, EMBEDDING_DIMS } from "../src/config.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
-import { insertDocumentNextVersion } from "../src/db/queries.js";
+import { insertChunks, insertDocumentNextVersion, recoverInterruptedDocuments, swapInReadyVersion } from "../src/db/queries.js";
 import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import type { Embedder, Tokenizer } from "../src/embedding/types.js";
 import { createIngestionQueue } from "../src/ingest/createIngestion.js";
@@ -14,7 +14,7 @@ import { INGEST_REASONS } from "../src/ingest/errors.js";
 import { type IngestDeps, ingestDocument } from "../src/ingest/ingestDocument.js";
 import { markdownHeader, markdownRow, tableToMarkdown } from "../src/ingest/markdown.js";
 import { type IngestJob, IngestionQueue } from "../src/ingest/queue.js";
-import { createFakeEmbedder } from "./fakeEmbedder.js";
+import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
 import {
   BIG_TABLE_HEADER,
   TABLE_HEADER,
@@ -136,6 +136,33 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
     resolve = r;
   });
   return { promise, resolve };
+}
+
+async function exists(p: string): Promise<boolean> {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A 'processing' row with its file on disk, without going through the queue (to drive jobs by hand). */
+async function processingDoc(userId: string, filename: string, pdf: Buffer): Promise<string> {
+  const id = randomUUID();
+  const rel = `${userId}/${id}.pdf`;
+  await mkdir(path.join(uploadsDir, userId), { recursive: true });
+  await writeFile(path.join(uploadsDir, rel), pdf);
+  await insertDocumentNextVersion(pool, { id, userId, filename, storagePath: rel, sizeBytes: pdf.length });
+  return id;
+}
+
+async function readyIds(userId: string, filename: string): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    "SELECT id FROM documents WHERE user_id = $1 AND filename = $2 AND status = 'ready'",
+    [userId, filename],
+  );
+  return rows.map((r) => r.id);
 }
 
 // ---------- tests ----------
@@ -368,5 +395,164 @@ describe("IngestionQueue", () => {
     expect(order).toEqual(["a", "b", "c"]);
     expect(maxRunning).toBe(1);
     await expect(q.whenIdle()).resolves.toBeUndefined();
+  });
+});
+
+describe("version swap (re-upload supersedes)", () => {
+  it("v2 ready -> v1's row, chunks and file are gone; only v2 is listed and searchable", async () => {
+    const user = await createUser();
+    const v1 = await upload(user.token, await tablePdf(), "report.pdf");
+    await queue.whenIdle();
+    expect((await docState(v1))?.status).toBe("ready");
+    expect((await chunksOf(v1)).length).toBeGreaterThan(0);
+
+    const v2 = await upload(user.token, await multiPagePdf(2), "report.pdf");
+    expect(await readyIds(user.id, "report.pdf")).toEqual([v1]); // v1 stays searchable while v2 processes
+    await queue.whenIdle();
+
+    expect(await docState(v1)).toBeNull();
+    expect(await chunksOf(v1)).toEqual([]);
+    expect(await exists(path.join(uploadsDir, user.id, `${v1}.pdf`))).toBe(false);
+    expect(await docState(v2)).toEqual({ status: "ready", error_message: null, page_count: 2 });
+    expect(await listFiles(uploadsDir)).toEqual([`${user.id}/${v2}.pdf`]);
+    const list = await request(`${app.url}/documents`, { headers: { authorization: `Bearer ${user.token}` } });
+    expect((list.body as { documents: unknown[] }).documents).toEqual([
+      expect.objectContaining({ id: v2, filename: "report.pdf", version: 2, status: "ready", error: null }),
+    ]);
+  });
+
+  it("v2 fails -> v2 is 'error', v1 stays ready with its chunks and file untouched", async () => {
+    const user = await createUser();
+    const v1 = await upload(user.token, await tablePdf(), "report.pdf");
+    await queue.whenIdle();
+    const v1Chunks = await chunksOf(v1);
+
+    const v2 = await upload(user.token, corruptPdf(), "report.pdf");
+    await queue.whenIdle();
+
+    expect((await docState(v2))?.status).toBe("error");
+    expect(await chunksOf(v2)).toEqual([]);
+    expect((await docState(v1))?.status).toBe("ready");
+    expect(await chunksOf(v1)).toEqual(v1Chunks);
+    expect(await exists(path.join(uploadsDir, user.id, `${v1}.pdf`))).toBe(true);
+    expect(await readyIds(user.id, "report.pdf")).toEqual([v1]);
+  });
+
+  it("two uploads back to back: exactly one ready row at the end, the later one", async () => {
+    const user = await createUser();
+    const v1 = await upload(user.token, await tablePdf(), "twice.pdf");
+    const v2 = await upload(user.token, await multiPagePdf(1), "twice.pdf");
+    await queue.whenIdle();
+    expect(await readyIds(user.id, "twice.pdf")).toEqual([v2]);
+    expect(await docState(v1)).toBeNull();
+    expect(await chunksOf(v1)).toEqual([]);
+    expect(await listFiles(uploadsDir)).toEqual([`${user.id}/${v2}.pdf`]);
+  });
+
+  it("last to FINISH wins, even if it is the older upload", async () => {
+    const user = await createUser();
+    const v1 = await processingDoc(user.id, "order.pdf", await multiPagePdf(1));
+    const v2 = await processingDoc(user.id, "order.pdf", await multiPagePdf(2));
+    expect(await ingestDocument(ingestDeps(), { documentId: v2, userId: user.id })).toMatchObject({ status: "ready" });
+    expect(await ingestDocument(ingestDeps(), { documentId: v1, userId: user.id })).toMatchObject({ status: "ready" });
+    expect(await readyIds(user.id, "order.pdf")).toEqual([v1]);
+    expect(await docState(v2)).toBeNull();
+  });
+
+  it("two swaps racing on separate connections never leave two ready rows or throw", async () => {
+    const user = await createUser();
+    for (let round = 0; round < 10; round++) {
+      const a = await processingDoc(user.id, `race-${round}.pdf`, Buffer.from("%PDF-"));
+      const b = await processingDoc(user.id, `race-${round}.pdf`, Buffer.from("%PDF-"));
+      const [ra, rb] = await Promise.all([
+        swapInReadyVersion(pool, user.id, a, 1),
+        swapInReadyVersion(pool, user.id, b, 1),
+      ]);
+      expect(ra.swapped && rb.swapped).toBe(true);
+      const ready = await readyIds(user.id, `race-${round}.pdf`);
+      expect(ready).toHaveLength(1);
+      // the loser's row was replaced, and exactly one swap reported replacing it
+      const replaced = [ra, rb].flatMap((r) => (r.swapped ? r.replacedStoragePaths : []));
+      expect(replaced).toHaveLength(1);
+    }
+  });
+
+  it("the old version is being deleted by the user mid-swap: the swap waits for the lock, then completes", async () => {
+    const user = await createUser();
+    const v1 = await processingDoc(user.id, "busy.pdf", Buffer.from("%PDF-"));
+    expect((await swapInReadyVersion(pool, user.id, v1, 1)).swapped).toBe(true);
+    const v2 = await processingDoc(user.id, "busy.pdf", Buffer.from("%PDF-"));
+
+    const deleter = await pool.connect();
+    try {
+      await deleter.query("BEGIN");
+      await deleter.query("DELETE FROM documents WHERE id = $1 AND user_id = $2", [v1, user.id]); // holds v1's row lock
+      const swap = swapInReadyVersion(pool, user.id, v2, 1);
+      // wait (by polling Postgres, not the clock) until the swap is blocked on the deleter's lock
+      for (;;) {
+        const { rows } = await pool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
+        );
+        if ((rows[0]?.n ?? 0) > 0) break;
+        await new Promise((r) => setImmediate(r));
+      }
+      await deleter.query("COMMIT");
+      const result = await swap;
+      expect(result).toEqual({ swapped: true, replacedStoragePaths: [] }); // v1 was already gone
+    } finally {
+      deleter.release();
+    }
+    expect(await readyIds(user.id, "busy.pdf")).toEqual([v2]);
+  });
+
+  it("new row deleted before the swap: nothing happens to the old ready version", async () => {
+    const user = await createUser();
+    const v1 = await processingDoc(user.id, "keep.pdf", Buffer.from("%PDF-"));
+    await swapInReadyVersion(pool, user.id, v1, 1);
+    const v2 = await processingDoc(user.id, "keep.pdf", Buffer.from("%PDF-"));
+    await pool.query("DELETE FROM documents WHERE id = $1 AND user_id = $2", [v2, user.id]);
+    expect(await swapInReadyVersion(pool, user.id, v2, 1)).toEqual({ swapped: false });
+    expect(await readyIds(user.id, "keep.pdf")).toEqual([v1]);
+  });
+
+  it("re-upload never touches another user's document with the same filename", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    const aDoc = await upload(a.token, await tablePdf(), "shared-name.pdf");
+    await queue.whenIdle();
+    await upload(b.token, await multiPagePdf(1), "shared-name.pdf");
+    await queue.whenIdle();
+    expect(await readyIds(a.id, "shared-name.pdf")).toEqual([aDoc]);
+    expect((await chunksOf(aDoc)).length).toBeGreaterThan(0);
+    expect(await exists(path.join(uploadsDir, a.id, `${aDoc}.pdf`))).toBe(true);
+  });
+});
+
+describe("restart recovery", () => {
+  it("every 'processing' row (any user) -> 'error' with the restart reason, its chunks deleted; others untouched", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    const ready = await upload(a.token, await multiPagePdf(1), "done.pdf");
+    await queue.whenIdle();
+    const readyChunks = await chunksOf(ready);
+
+    const stuckA = await processingDoc(a.id, "stuck-a.pdf", Buffer.from("%PDF-"));
+    const stuckB = await processingDoc(b.id, "stuck-b.pdf", Buffer.from("%PDF-"));
+    const partial = (i: number) => ({ chunkIndex: i, pageNumber: 1, kind: "text" as const, content: `partial ${i}`, tokenCount: 4, embedding: fakeVector(`p${i}`) });
+    await insertChunks(pool, a.id, stuckA, [partial(0), partial(1)]);
+    await insertChunks(pool, b.id, stuckB, [partial(0)]);
+    const failed = await processingDoc(a.id, "failed.pdf", Buffer.from("%PDF-"));
+    await pool.query("UPDATE documents SET status = 'error', error_message = $3 WHERE id = $1 AND user_id = $2", [failed, a.id, INGEST_REASONS.password]);
+
+    expect(await recoverInterruptedDocuments(pool, INGEST_REASONS.interrupted)).toBe(2);
+
+    for (const id of [stuckA, stuckB]) {
+      expect(await docState(id)).toEqual({ status: "error", error_message: INGEST_REASONS.interrupted, page_count: null });
+      expect(await chunksOf(id)).toEqual([]);
+    }
+    expect((await docState(ready))?.status).toBe("ready");
+    expect(await chunksOf(ready)).toEqual(readyChunks);
+    expect((await docState(failed))?.error_message).toBe(INGEST_REASONS.password);
+    expect(await recoverInterruptedDocuments(pool, INGEST_REASONS.interrupted)).toBe(0);
   });
 });

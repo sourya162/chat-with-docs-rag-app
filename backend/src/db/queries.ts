@@ -4,6 +4,8 @@
 // Exception, by design: the chat-cleanup trigger `delete_chat_citing_document()` in
 // migrations/001_init.sql deletes chat messages that cited a document being deleted.
 // It is scoped by OLD.user_id AND OLD.id.
+// Second exception: recoverInterruptedDocuments() (startup only) sweeps every user's interrupted
+// 'processing' rows. Everything else filters by user_id.
 import type pg from "pg";
 
 /** Cheap liveness check for /health. Touches no user data. */
@@ -191,14 +193,95 @@ export async function markDocumentError(db: pg.Pool, userId: string, documentId:
   return result.rowCount === 1;
 }
 
-/** processing -> ready. false if the row is gone (deleted mid-run). */
-export async function markDocumentReady(db: pg.Pool, userId: string, documentId: string, pageCount: number): Promise<boolean> {
-  const result = await db.query(
-    `UPDATE documents SET status = 'ready', page_count = $3, error_message = NULL
-     WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
-    [documentId, userId, pageCount],
-  );
-  return result.rowCount === 1;
+export type SwapResult = { swapped: false } | { swapped: true; replacedStoragePaths: string[] };
+
+const SWAP_ATTEMPTS = 2;
+
+/**
+ * THE re-upload swap, in ONE transaction: lock the new (still processing) row, lock whichever
+ * 'ready' row(s) exist for the same (user_id, filename), hard-delete them (cascades remove their
+ * chunks, the trigger removes chat that cited them), then mark the new row ready.
+ * Last to finish wins. If another swap for the same name committed between our snapshot and our
+ * UPDATE, documents_one_ready_per_name raises 23505: retry once, which then sees and replaces it.
+ * Returns the replaced rows' storage paths so the caller unlinks the files AFTER commit.
+ * { swapped: false } if the new row is gone (deleted mid-run) or no longer processing.
+ */
+export async function swapInReadyVersion(
+  db: pg.Pool,
+  userId: string,
+  documentId: string,
+  pageCount: number,
+): Promise<SwapResult> {
+  for (let attempt = 1; ; attempt++) {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const self = await client.query<{ filename: string }>(
+        `SELECT filename FROM documents
+         WHERE id = $1 AND user_id = $2 AND status = 'processing'
+         FOR UPDATE`,
+        [documentId, userId],
+      );
+      const filename = self.rows[0]?.filename;
+      if (filename === undefined) {
+        await client.query("ROLLBACK");
+        return { swapped: false };
+      }
+      const replaced = await client.query<{ id: string; storage_path: string }>(
+        `SELECT id, storage_path FROM documents
+         WHERE user_id = $1 AND filename = $2 AND status = 'ready' AND id <> $3
+         FOR UPDATE`,
+        [userId, filename, documentId],
+      );
+      if (replaced.rows.length > 0) {
+        await client.query("DELETE FROM documents WHERE user_id = $1 AND id = ANY($2::uuid[])", [
+          userId,
+          replaced.rows.map((r) => r.id),
+        ]);
+      }
+      await client.query(
+        `UPDATE documents SET status = 'ready', page_count = $3, error_message = NULL
+         WHERE id = $1 AND user_id = $2`,
+        [documentId, userId, pageCount],
+      );
+      await client.query("COMMIT");
+      return { swapped: true, replacedStoragePaths: replaced.rows.map((r) => r.storage_path) };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (attempt < SWAP_ATTEMPTS && isUniqueViolation(err, "documents_one_ready_per_name")) continue;
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+/**
+ * Startup only, before the server listens: any row still 'processing' was interrupted by a restart
+ * (the queue is in memory). Its partial chunks are deleted and it becomes 'error'.
+ * DELIBERATE EXCEPTION to "every query filters by user_id": this sweeps all users' interrupted
+ * rows. Chunks are matched to their document on (document_id, user_id).
+ */
+export async function recoverInterruptedDocuments(db: pg.Pool, reason: string): Promise<number> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `DELETE FROM chunks c USING documents d
+       WHERE d.id = c.document_id AND d.user_id = c.user_id AND d.status = 'processing'`,
+    );
+    const result = await client.query(
+      "UPDATE documents SET status = 'error', error_message = $1 WHERE status = 'processing'",
+      [reason],
+    );
+    await client.query("COMMIT");
+    return result.rowCount ?? 0;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */

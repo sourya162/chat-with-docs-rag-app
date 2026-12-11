@@ -2,8 +2,10 @@ import { createApp } from "./app.js";
 import { UPLOADS_DIR, loadConfig } from "./config.js";
 import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
+import { recoverInterruptedDocuments } from "./db/queries.js";
 import { createBgeEmbedder, loadBgeTokenizer, warmBgeModel } from "./embedding/bge.js";
 import { createIngestionQueue } from "./ingest/createIngestion.js";
+import { INGEST_REASONS } from "./ingest/errors.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -14,6 +16,10 @@ async function main(): Promise<void> {
     `[migrate] applied ${migrations.applied.length} (${migrations.applied.join(", ") || "none"}), ` +
       `${migrations.skipped.length} already applied, 0 pending`,
   );
+
+  // The ingestion queue lives in memory: rows left 'processing' by a previous run will never finish.
+  const recovered = await recoverInterruptedDocuments(pool, INGEST_REASONS.interrupted);
+  console.log(`[ingest] restart recovery: ${recovered} interrupted document(s) marked error`);
 
   const ingestion = createIngestionQueue({
     pool,

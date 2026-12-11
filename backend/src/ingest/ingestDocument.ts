@@ -11,9 +11,9 @@ import {
   getDocumentForIngestion,
   insertChunks,
   markDocumentError,
-  markDocumentReady,
+  swapInReadyVersion,
 } from "../db/queries.js";
-import { isErrno, resolveInside } from "../documents/storage.js";
+import { isErrno, resolveInside, unlinkIfExists } from "../documents/storage.js";
 import type { Embedder, Tokenizer } from "../embedding/types.js";
 import { type Chunk, chunkPage } from "./chunker.js";
 import { INGEST_REASONS, IngestError, type IngestReason } from "./errors.js";
@@ -102,10 +102,19 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
     }
     if (chunkIndex === 0) throw new IngestError("noText");
 
-    if (!(await markDocumentReady(pool, userId, documentId, pdf.numPages))) throw new DocumentGone();
+    const swap = await swapInReadyVersion(pool, userId, documentId, pdf.numPages);
+    if (!swap.swapped) throw new DocumentGone();
+    // After commit: the replaced version's file. The row is already gone, so a failure here only leaves a file.
+    for (const rel of swap.replacedStoragePaths) {
+      try {
+        await unlinkIfExists(resolveInside(uploadsDir, rel));
+      } catch (err) {
+        console.error(`[ingest] ${documentId} could not remove the replaced version's file: ${safeErrorTag(err)}`);
+      }
+    }
     console.log(
       `[ingest] ${documentId} ready: pages=${pdf.numPages} chunks=${chunkIndex} table_chunks=${tableChunks}` +
-        ` table_row_splits=${tableRowSplits} ms=${Date.now() - started}`,
+        ` table_row_splits=${tableRowSplits} replaced=${swap.replacedStoragePaths.length} ms=${Date.now() - started}`,
     );
     return { status: "ready", pages: pdf.numPages, chunks: chunkIndex };
   } catch (err) {
