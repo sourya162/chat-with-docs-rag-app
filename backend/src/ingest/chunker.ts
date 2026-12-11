@@ -67,7 +67,7 @@ export function chunkPage(
       continue;
     }
     flushProse();
-    const pieces = packTable(block.header, block.rows, budget, count);
+    const pieces = packTable(block.header, block.rows, block.caption, budget, count);
     out.tableRowSplits += pieces.rowSplits;
     for (const content of pieces.contents) emit(pieces.asProse ? "text" : "table", content);
   }
@@ -189,12 +189,18 @@ interface TablePieces {
   asProse: boolean;
 }
 
-/** Whole table if it fits; else whole rows per chunk with the header repeated on top of every piece. */
-function packTable(header: string[], rows: string[][], budget: number, count: (t: string) => number): TablePieces {
-  const whole = tableToMarkdown(header, rows);
+/** Whole table if it fits; else whole rows per chunk with the caption + header repeated on top of every piece. */
+function packTable(
+  header: string[],
+  rows: string[][],
+  caption: string | undefined,
+  budget: number,
+  count: (t: string) => number,
+): TablePieces {
+  const whole = tableToMarkdown(header, rows, caption);
   if (count(whole) <= budget) return { contents: [whole], rowSplits: 0, asProse: false };
 
-  const head = markdownHeader(header);
+  const head = markdownHeader(header, caption);
   const headTokens = count(head);
   const rowBudget = budget - headTokens;
   if (rowBudget <= 0) {

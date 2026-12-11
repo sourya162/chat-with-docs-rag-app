@@ -109,6 +109,27 @@ describe("tables", () => {
     }
   });
 
+  it("a split table repeats its caption and merged header on top of every piece", () => {
+    const rows = bigTableRows(80);
+    const header = ["ID", "Product name (wrapped title)", "Units sold", "Revenue (EUR)"];
+    const caption = "Product sales by item";
+    const { chunks } = chunkPage([{ kind: "table", header, rows, caption }], 1, tok);
+    expect(chunks.length).toBeGreaterThan(1);
+    const head = markdownHeader(header, caption);
+    expect(head.startsWith(`Table: ${caption}\n| ID |`)).toBe(true);
+    for (const c of chunks) {
+      expect(c.tokenCount).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+      expect(c.content.startsWith(`${head}\n`)).toBe(true);
+    }
+    for (const row of rows) expect(chunks.filter((c) => c.content.split("\n").includes(markdownRow(row)))).toHaveLength(1);
+  });
+
+  it("a table that fits keeps its caption on top", () => {
+    const { chunks } = chunkPage([{ kind: "table", header: TABLE_HEADER, rows: TABLE_ROWS, caption: "Regional sales" }], 1, tok);
+    expect(chunks.map((c) => c.content)).toEqual([tableToMarkdown(TABLE_HEADER, TABLE_ROWS, "Regional sales")]);
+    expect(chunks[0]?.content.startsWith("Table: Regional sales\n")).toBe(true);
+  });
+
   it("a single row too big for any chunk is split by words, each piece with the header (the one exception)", () => {
     const hugeCell = Array.from({ length: 600 }, (_, i) => `note${i % 30}`).join(" ");
     const rows = [["A1", "small"], ["A2", hugeCell], ["A3", "small"]];

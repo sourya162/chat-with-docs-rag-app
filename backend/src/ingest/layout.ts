@@ -11,6 +11,7 @@
 // Header: the leading rows with no numeric-like cell, merged top to bottom per column (wrapped
 // headers). Aligned header fragments directly above the table join it. A table that starts with
 // numbers gets an empty header, never a promoted data row. A table with no numbers: first row.
+// Caption: the line directly above the table (<= 120 chars), so a split piece knows what it is.
 //
 // Page furniture is removed first: "Page N of M" anywhere, and running headers/footers (a text-only line
 // near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
@@ -18,7 +19,8 @@ import type { PageText, PositionedText } from "./pdf.js";
 
 export type Block =
   | { kind: "text"; text: string }
-  | { kind: "table"; header: string[]; rows: string[][] };
+  /** caption: the short line directly above the table (also kept in the prose) */
+  | { kind: "table"; header: string[]; rows: string[][]; caption?: string };
 
 interface Cell {
   x: number;
@@ -38,6 +40,7 @@ interface Column {
 }
 
 const MIN_TABLE_ROWS = 3;
+const MAX_CAPTION_CHARS = 120;
 const MAX_TABLE_COLUMNS = 40;
 const MIN_SHORT_CELL_RATIO = 0.6;
 const SHORT_CELL_MAX_WORDS = 4;
@@ -360,7 +363,11 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
   if (firstData === -1) {
     // no numbers anywhere: nothing tells header from data, so the first row is the header
     const [header, ...body] = rows;
-    return header ? { block: { kind: "table", header, rows: body }, claimedAbove: 0 } : null;
+    if (!header) return null;
+    const block: Block = { kind: "table", header, rows: body };
+    const caption = captionAbove(above, above.length - 1, lines[0], medianPitch(lines));
+    if (caption) block.caption = caption;
+    return { block, claimedAbove: 0 };
   }
   let headerEnd = firstData;
   const isSectionRow = (r: string[] | undefined): boolean => !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
@@ -382,7 +389,18 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
     top = line;
   }
   const header = bands.map((_, c) => headerRows.map((r) => r[c] ?? "").filter((t) => t !== "").join(" "));
-  return { block: { kind: "table", header, rows: rows.slice(headerEnd) }, claimedAbove };
+  const block: Block = { kind: "table", header, rows: rows.slice(headerEnd) };
+  const caption = captionAbove(above, above.length - 1 - claimedAbove, top, pitch);
+  if (caption) block.caption = caption;
+  return { block, claimedAbove };
+}
+
+/** The nearest line directly above the table, if short enough to be a title. It stays in the prose too. */
+function captionAbove(above: readonly Line[], index: number, top: Line | undefined, pitch: number): string | undefined {
+  const line = above[index];
+  if (!line || !top || !isDirectlyAbove(line, top, pitch)) return undefined;
+  const text = line.cells.map((c) => c.text).join(" ");
+  return text.length <= MAX_CAPTION_CHARS ? text : undefined;
 }
 
 function medianPitch(lines: Line[]): number {

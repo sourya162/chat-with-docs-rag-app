@@ -348,10 +348,13 @@ export const NUMERIC_FIRST_ROWS = [
   ["Gamma", "15.0", "14.2"],
   ["Delta", "3.3", "3.9"],
 ];
-/** A table with no header at all: its first row is data. Long prose above it, a blank line apart. */
-export function numericFirstPdf(): Promise<Buffer> {
+/**
+ * A table with no header at all: its first row is data. Prose above it (over 120 chars): a blank line
+ * apart, or with `close`, directly above (still too long to be a caption).
+ */
+export function numericFirstPdf(close = false): Promise<Buffer> {
   return render((doc) => {
-    line(doc, "Measurements from the field trial are listed below for each test plot and both sampling rounds, without column titles. MARKER-PROSE-1", 72, 72, 8);
+    line(doc, "Measurements from the field trial are listed below for each test plot and both sampling rounds, without column titles. MARKER-PROSE-1", 72, close ? 106 : 72, 8);
     NUMERIC_FIRST_ROWS.forEach((row, r) => drawRow(doc, row, HEADER_XS, 120 + r * 14));
   });
 }

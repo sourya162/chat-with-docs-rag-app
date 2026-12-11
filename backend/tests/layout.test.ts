@@ -13,6 +13,7 @@ import {
   NOTE_ROWS,
   RUNNING_FOOTER,
   RUNNING_HEADER,
+  SECTION_CAPTION,
   SECTION_BODY,
   SECTION_HEADER,
   TABLE_HEADER,
@@ -114,12 +115,13 @@ describe("table headers", () => {
     expect(text(page ?? [])).not.toContain("Restated");
   });
 
-  it("a table that starts with a numeric row gets an empty header; the first row stays data", async () => {
-    const [page] = await pagesOf(await numericFirstPdf());
+  it.each([false, true])("a table that starts with a numeric row gets an empty header; the first row stays data (prose directly above: %s)", async (close) => {
+    const [page] = await pagesOf(await numericFirstPdf(close));
     const found = tables(page ?? []);
     expect(found).toHaveLength(1);
     expect(found[0]?.header).toEqual(["", "", ""]);
     expect(found[0]?.rows).toEqual(NUMERIC_FIRST_ROWS);
+    expect(found[0]?.caption).toBeUndefined(); // a blank line apart, or over 120 chars
     expect(text(page ?? [])).toContain("MARKER-PROSE-1");
   });
 
@@ -153,6 +155,15 @@ describe("table edges", () => {
     expect(found[0]?.header).toEqual(SECTION_HEADER);
     expect(found[0]?.rows).toEqual(SECTION_BODY);
     expect(text(page ?? [])).toMatch(/MARKER-PROSE-1[\s\S]*MARKER-PROSE-2/);
+  });
+
+  it("the short line directly above a table is its caption, and also stays in the prose", async () => {
+    const [page] = await pagesOf(await sectionRowsPdf());
+    expect(tables(page ?? [])[0]?.caption).toBe(SECTION_CAPTION);
+    expect(text(page ?? [])).toContain(SECTION_CAPTION);
+    // a line a blank line above is no caption
+    const [plain] = await pagesOf(await tablePdf());
+    expect(tables(plain ?? [])[0]?.caption).toBeUndefined();
   });
 });
 
