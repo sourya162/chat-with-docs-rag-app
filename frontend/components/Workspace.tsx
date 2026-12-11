@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { ChatPanel } from "./ChatPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { buttonQuiet } from "./ui";
 
@@ -26,7 +27,7 @@ export function Workspace({ email }: { email: string }) {
       </header>
       <main className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[2fr_3fr] lg:py-8">
         <DocumentsPanel onDocumentsRemoved={onDocumentsRemoved} />
-        <div data-chat-epoch={chatEpoch} />
+        <ChatPanel epoch={chatEpoch} />
       </main>
     </div>
   );
