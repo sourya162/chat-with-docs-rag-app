@@ -3,11 +3,14 @@ import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { MAX_TEXT_ITEMS_PER_PAGE } from "../src/config.js";
 import { IngestError } from "../src/ingest/errors.js";
-import { type Block, itemsToBlocks } from "../src/ingest/layout.js";
-import { type PositionedText, openPdf } from "../src/ingest/pdf.js";
+import { type Block, edgeLineKeys, itemsToBlocks, repeatedKeys } from "../src/ingest/layout.js";
+import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.js";
 import {
   BIG_TABLE_HEADER,
+  RUNNING_FOOTER,
+  RUNNING_HEADER,
   TABLE_HEADER,
+  TOTALS_FOOTER,
   TABLE_ROWS,
   bigTablePdf,
   bigTableRows,
@@ -15,24 +18,34 @@ import {
   encryptedPdf,
   manyPagesPdf,
   multiPagePdf,
+  pageOfOnePdf,
+  runningFooterPdf,
+  runningFooterRows,
   scannedPdf,
   scatteredCharsPdf,
   tablePdf,
+  totalRow,
+  totalRowsPdf,
   twoColumnPdf,
 } from "./fixtures/pdfs.js";
 
+/** Same two passes as ingestion: running-line keys of every page first, then layout. */
 async function pagesOf(bytes: Buffer): Promise<Block[][]> {
   const pdf = await openPdf(new Uint8Array(bytes));
   try {
-    const pages: Block[][] = [];
-    for (let p = 1; p <= pdf.numPages; p++) pages.push(itemsToBlocks((await pdf.pageText(p)).items));
-    return pages;
+    const texts: PageText[] = [];
+    for (let p = 1; p <= pdf.numPages; p++) texts.push(await pdf.pageText(p));
+    const running = repeatedKeys(texts.map(edgeLineKeys));
+    return texts.map((t) => itemsToBlocks(t.items, { bottom: t.bottom, top: t.top, running }));
   } finally {
     await pdf.close();
   }
 }
 
 const tables = (blocks: Block[]) => blocks.filter((b): b is Extract<Block, { kind: "table" }> => b.kind === "table");
+/** Every string on the page, prose and table cells alike. */
+const allText = (blocks: Block[]) =>
+  blocks.map((b) => (b.kind === "text" ? b.text : [b.header, ...b.rows].flat().join(" "))).join("\n");
 const text = (blocks: Block[]) => blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("\n");
 
 describe("table reconstruction", () => {
@@ -64,6 +77,37 @@ describe("table reconstruction", () => {
     const order = ["LEFTSTART", "LEFTEND", "RIGHTSTART", "RIGHTEND"].map((m) => all.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
+describe("page furniture", () => {
+  it("drops a running header and a 'Page N of M' footer on every page; the table above the footer keeps all its rows", async () => {
+    const pages = await pagesOf(await runningFooterPdf());
+    expect(pages).toHaveLength(3);
+    pages.forEach((blocks, i) => {
+      const all = allText(blocks);
+      expect(all).not.toContain(RUNNING_FOOTER);
+      expect(all).not.toContain(RUNNING_HEADER);
+      expect(all).not.toMatch(/Page \d of 3/);
+      expect(text(blocks)).toContain(`MARKER-PAGE-${i + 1}`);
+      const found = tables(blocks);
+      expect(found).toHaveLength(1);
+      expect(found[0]?.rows).toEqual(runningFooterRows(i + 1));
+    });
+  });
+
+  it("drops 'Page 1 of 1' on a single page (no repetition needed)", async () => {
+    const [page] = await pagesOf(await pageOfOnePdf());
+    expect(allText(page ?? [])).not.toMatch(/Page 1 of 1/);
+    expect(tables(page ?? [])[0]?.rows).toEqual(TABLE_ROWS);
+  });
+
+  it("keeps a repeated bottom row with numbers ('Total | n | m' on 3 pages), drops the text-only footer under it", async () => {
+    const pages = await pagesOf(await totalRowsPdf());
+    pages.forEach((blocks, i) => {
+      expect(tables(blocks)[0]?.rows).toContainEqual(totalRow(i + 1));
+      expect(allText(blocks)).not.toContain(TOTALS_FOOTER);
+    });
   });
 });
 

@@ -18,7 +18,7 @@ import { isErrno, resolveInside, unlinkIfExists } from "../documents/storage.js"
 import type { EmbeddingModels } from "../embedding/types.js";
 import { type Chunk, chunkPage } from "./chunker.js";
 import { INGEST_REASONS, IngestError, type IngestReason } from "./errors.js";
-import { itemsToBlocks } from "./layout.js";
+import { edgeLineKeys, itemsToBlocks, repeatedKeys } from "./layout.js";
 import { type PdfHandle, openPdf } from "./pdf.js";
 import type { IngestJob } from "./queue.js";
 
@@ -136,11 +136,17 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
     opening = openPdf(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     pdf = await deadline.race(opening);
 
+    // Pass 1: running headers/footers can only be told apart after seeing every page. Keeps ~6 keys per page.
+    const edgeKeys: string[][] = [];
+    for (let page = 1; page <= pdf.numPages; page++) edgeKeys.push(edgeLineKeys(await deadline.race(pdf.pageText(page))));
+    const running = repeatedKeys(edgeKeys);
+
     let chunkIndex = 0;
     let tableChunks = 0;
     let tableRowSplits = 0;
     for (let page = 1; page <= pdf.numPages; page++) {
-      const blocks = itemsToBlocks((await deadline.race(pdf.pageText(page))).items);
+      const { items, bottom, top } = await deadline.race(pdf.pageText(page));
+      const blocks = itemsToBlocks(items, { bottom, top, running });
       const result = chunkPage(blocks, page, tokenizer);
       if (chunkIndex + result.chunks.length > limits.maxChunks) throw new IngestError("tooMuchText");
       tableRowSplits += result.tableRowSplits;

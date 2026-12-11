@@ -180,3 +180,75 @@ export async function brokenPageTreePdf(): Promise<Buffer> {
 export function corruptPdf(): Buffer {
   return Buffer.concat([Buffer.from("%PDF-1.4\n%garbage\n"), randomBytes(2048)]);
 }
+
+// ---------- page furniture ----------
+// A4 is 842pt tall; the top/bottom 8% bands are pdfkit y < ~59 and y > ~766. margin 0 so pdfkit never adds pages.
+export const RUNNING_HEADER = "NORTHWIND LEDGER INTERNAL";
+export const RUNNING_FOOTER = "Northwind Ledger quarterly notes";
+
+/**
+ * 3 pages: a running header, prose, a table that ends right above a 2-cell footer
+ * ("Northwind Ledger quarterly notes" ... "Page p of 3") at the same row pitch.
+ */
+export function runningFooterPdf(): Promise<Buffer> {
+  return render(
+    (doc) => {
+      for (let p = 1; p <= 3; p++) {
+        if (p > 1) doc.addPage();
+        line(doc, RUNNING_HEADER, 40, 25, 8);
+        line(doc, `Ledger page ${p}. MARKER-PAGE-${p} Balances are shown at the end of the page.`, 40, 90);
+        [["Account", "Opening", "Closing"], ...runningFooterRows(p)].forEach((row, r) => {
+          row.forEach((cell, c) => line(doc, cell, [40, 250, 360][c] ?? 0, 702 + r * 14));
+        });
+        line(doc, RUNNING_FOOTER, 40, 800);
+        line(doc, `Page ${p} of 3`, 480, 800);
+      }
+    },
+    { margin: 0 },
+  );
+}
+
+export function runningFooterRows(page: number): string[][] {
+  return ["Cash", "Receivables", "Inventory", "Payables", "Accruals"].map((name, i) => [
+    `${name} ${page}`,
+    `${(page * 100 + i * 7).toLocaleString("en-US")}.0`,
+    `${(page * 130 + i * 11).toLocaleString("en-US")}.0`,
+  ]);
+}
+
+/** One page: a table, then "Page 1 of 1" at the foot. Nothing repeats, so only the page-number rule removes it. */
+export function pageOfOnePdf(): Promise<Buffer> {
+  return render(
+    (doc) => {
+      line(doc, "A single page report. MARKER-PROSE-1", 40, 90);
+      [TABLE_HEADER, ...TABLE_ROWS].forEach((row, r) => {
+        row.forEach((cell, c) => line(doc, cell, [40, 200, 280, 360][c] ?? 0, 140 + r * 14));
+      });
+      line(doc, "Page 1 of 1", 480, 800);
+    },
+    { margin: 0 },
+  );
+}
+
+/**
+ * 3 pages: a table whose "Total" row sits in the bottom 8% band (same label, different numbers on
+ * every page), then a text-only running footer below it.
+ */
+export const TOTALS_FOOTER = "Fabrikam Holdings internal summary";
+export function totalRow(page: number): string[] {
+  return ["Total", String(40 + page * 3), `${(page * 1111).toLocaleString("en-US")}.5`];
+}
+export function totalRowsPdf(): Promise<Buffer> {
+  return render(
+    (doc) => {
+      for (let p = 1; p <= 3; p++) {
+        if (p > 1) doc.addPage();
+        line(doc, `Stock summary for site ${p}. MARKER-PAGE-${p}`, 40, 90);
+        const rows = [["Item", "Units", "Amount"], ["Bolts", `${p}1`, `${p}2.0`], ["Nuts", `${p}3`, `${p}4.0`], ["Gears", `${p}5`, `${p}6.0`], totalRow(p)];
+        rows.forEach((row, r) => row.forEach((cell, c) => line(doc, cell, [40, 250, 360][c] ?? 0, 722 + r * 14)));
+        line(doc, TOTALS_FOOTER, 40, 805);
+      }
+    },
+    { margin: 0 },
+  );
+}

@@ -5,7 +5,10 @@
 // "gutters" between them separate columns), so left-, right- and centre-aligned cells all work.
 // A run is only a table if most cells are short (<= 4 words or numeric): two-column prose has
 // aligned columns too, but its cells are long line fragments.
-import type { PositionedText } from "./pdf.js";
+//
+// Page furniture is removed first: "Page N of M" anywhere, and running headers/footers (a text-only line
+// near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
+import type { PageText, PositionedText } from "./pdf.js";
 
 export type Block =
   | { kind: "text"; text: string }
@@ -34,8 +37,15 @@ const MIN_SHORT_CELL_RATIO = 0.6;
 const SHORT_CELL_MAX_WORDS = 4;
 const NUMERIC_CELL = /^[\s\d.,:%$€£¥+\-–()/]+$/;
 
-export function itemsToBlocks(items: PositionedText[]): Block[] {
-  const lines = toLines(items);
+/** Page box + the running-line keys of the whole document (see edgeLineKeys / repeatedKeys). */
+export interface PageContext {
+  bottom: number;
+  top: number;
+  running: ReadonlySet<string>;
+}
+
+export function itemsToBlocks(items: PositionedText[], context?: PageContext): Block[] {
+  const lines = removeFurniture(toLines(items), context);
   const blocks: Block[] = [];
   let pendingText: Line[] = [];
   const flushText = (): void => {
@@ -109,6 +119,76 @@ function toLine(items: PositionedText[]): Line {
   }
   for (const cell of cells) cell.text = cell.text.replace(/\s+/g, " ").trim();
   return { y: byX[0]?.y ?? 0, size, cells: cells.filter((c) => c.text !== "") };
+}
+
+// ---------- page furniture ----------
+
+const EDGE_BAND = 0.08; // top/bottom share of the page where running headers/footers live
+const EDGE_LINES = 3; // per edge: bounds pass-1 memory on adversarial pages
+const PAGE_N_OF_M = /\s*\bpage\s+\d+\s*(?:of|\/)\s*\d+\s*$/i;
+const NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+/**
+ * A cell that is a number once brackets, currency, %, signs, commas and spaces are stripped:
+ * "[+0.0%]", "(1,234)", "$5.00". A bare year (1900-2100) is a header cell, not data.
+ */
+export function isNumericLike(text: string): boolean {
+  const t = text.trim();
+  if (/^\d{4}$/.test(t) && Number(t) >= 1900 && Number(t) <= 2100) return false;
+  return NUMBER.test(t.replace(/[[\]()$€£¥%+\-–−,\s]/g, ""));
+}
+
+function stripPageNumbers(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (const line of lines) {
+    const cells = line.cells.map((c) => ({ ...c, text: c.text.replace(PAGE_N_OF_M, "").trim() })).filter((c) => c.text !== "");
+    if (cells.length > 0) out.push({ ...line, cells });
+  }
+  return out;
+}
+
+/** Lines (top to bottom) within the edge bands: at most EDGE_LINES nearest each edge. */
+function edgeLines(lines: Line[], bottom: number, top: number): Set<Line> {
+  const band = EDGE_BAND * (top - bottom);
+  const edge = new Set<Line>();
+  for (let i = 0; i < Math.min(EDGE_LINES, lines.length); i++) {
+    const head = lines[i];
+    if (head && head.y >= top - band) edge.add(head);
+    const foot = lines[lines.length - 1 - i];
+    if (foot && foot.y <= bottom + band) edge.add(foot);
+  }
+  return edge;
+}
+
+function lineKey(line: Line): string {
+  return line.cells.map((c) => c.text).join(" ").toLowerCase().replace(/\d/g, "#").replace(/\s+/g, " ").trim();
+}
+
+/** Pass 1: the keys of one page's edge lines (deduplicated). */
+export function edgeLineKeys(page: PageText): string[] {
+  const lines = stripPageNumbers(toLines(page.items));
+  return [...new Set([...edgeLines(lines, page.bottom, page.top)].map(lineKey))];
+}
+
+/** Keys seen on 2+ pages. */
+export function repeatedKeys(perPage: Iterable<string[]>): Set<string> {
+  const pages = new Map<string, number>();
+  for (const keys of perPage) for (const k of keys) pages.set(k, (pages.get(k) ?? 0) + 1);
+  return new Set([...pages].filter(([, n]) => n >= 2).map(([k]) => k));
+}
+
+/**
+ * Drop "Page N of M", then running lines. A repeated edge line with a numeric cell is kept: a
+ * "Total | 1,234" row at the foot of every page has the same key everywhere, and losing data is worse
+ * than keeping a footer.
+ */
+function removeFurniture(lines: Line[], context?: PageContext): Line[] {
+  const kept = stripPageNumbers(lines);
+  if (!context || context.running.size === 0) return kept;
+  const edge = edgeLines(kept, context.bottom, context.top);
+  return kept.filter(
+    (l) => !(edge.has(l) && context.running.has(lineKey(l)) && !l.cells.some((c) => isNumericLike(c.text))),
+  );
 }
 
 // ---------- columns and tables ----------
