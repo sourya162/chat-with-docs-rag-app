@@ -6,6 +6,7 @@ import { type AppDeps, createApp } from "../src/app.js";
 import type { AuthConfig } from "../src/config.js";
 import type { IngestJob, IngestionScheduler } from "../src/ingest/queue.js";
 import type { SearchDeps } from "../src/search/routes.js";
+import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import { createFakeEmbedder } from "./fakeEmbedder.js";
 
 /** Test-only auth config: injected into createApp, never read from env. Cost 4 keeps the suite fast. */
@@ -21,10 +22,10 @@ export function recordingIngestion(): IngestionScheduler & { jobs: IngestJob[] }
   return { jobs, enqueue: (job) => void jobs.push(job) };
 }
 
-/** Search deps for tests that don't exercise search: the fake embedder, never the real model. */
+/** Search deps for tests: the REAL tokenizer (small, cached) + the fake embedder, never the real model. */
 export function fakeSearch(): SearchDeps["search"] {
   const embedder = createFakeEmbedder();
-  return { loadEmbedder: async () => embedder };
+  return { loadModels: async () => ({ tokenizer: await loadBgeTokenizer(), embedder }) };
 }
 
 export interface TestApp {

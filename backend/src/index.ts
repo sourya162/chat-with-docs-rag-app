@@ -4,7 +4,7 @@ import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { recoverInterruptedDocuments } from "./db/queries.js";
 import { createBgeEmbedder, loadBgeTokenizer, warmBgeModel } from "./embedding/bge.js";
-import type { Embedder, Tokenizer } from "./embedding/types.js";
+import type { EmbeddingModels } from "./embedding/types.js";
 import { createIngestionQueue } from "./ingest/createIngestion.js";
 import { INGEST_REASONS } from "./ingest/errors.js";
 
@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   console.log(`[ingest] restart recovery: ${recovered} interrupted document(s) marked error`);
 
   // One tokenizer + embedder for ingestion and search. Loaders are memoized in bge.ts and retry after a failure.
-  const loadModels = async (): Promise<{ tokenizer: Tokenizer; embedder: Embedder }> => {
+  const loadModels = async (): Promise<EmbeddingModels> => {
     const tokenizer = await loadBgeTokenizer();
     return { tokenizer, embedder: createBgeEmbedder(tokenizer) };
   };
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     (err: unknown) => console.error(`[embedding] model failed to load: ${err instanceof Error ? err.name : "unknown"}; retried on the next upload`),
   );
 
-  const search = { loadEmbedder: async () => (await loadModels()).embedder };
+  const search = { loadModels };
   const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion, search });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);

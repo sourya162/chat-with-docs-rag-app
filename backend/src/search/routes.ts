@@ -6,20 +6,21 @@ import { z } from "zod";
 import { getUserId, requireAuth } from "../auth/requireAuth.js";
 import { type AuthConfig, MAX_QUERY_CHARS, SEARCH_TOP_K } from "../config.js";
 import { searchChunks } from "../db/queries.js";
-import type { Embedder } from "../embedding/types.js";
+import type { EmbeddingModels } from "../embedding/types.js";
 import { HttpError } from "../http/errors.js";
+import { QUERY_TOO_LONG, queryFitsModel } from "../retrieval/query.js";
 
 export interface SearchDeps {
   pool: pg.Pool;
   auth: AuthConfig;
   search: {
     /** Lazy + memoized: the first call may wait for the model download. Throws if it can't load. */
-    loadEmbedder: () => Promise<Embedder>;
+    loadModels: () => Promise<EmbeddingModels>;
   };
 }
 
 const QUERY_REQUIRED = "q is required";
-const QUERY_TOO_LONG = `q must be at most ${MAX_QUERY_CHARS} characters`;
+const QUERY_TOO_MANY_CHARS = `q must be at most ${MAX_QUERY_CHARS} characters`;
 
 /** Fixed messages only: the query text is never echoed back or logged. Length in code points. */
 const searchQuery = z.object({
@@ -27,7 +28,7 @@ const searchQuery = z.object({
     .string(QUERY_REQUIRED)
     .trim()
     .refine((q) => q.length > 0, QUERY_REQUIRED)
-    .refine((q) => [...q].length <= MAX_QUERY_CHARS, QUERY_TOO_LONG),
+    .refine((q) => [...q].length <= MAX_QUERY_CHARS, QUERY_TOO_MANY_CHARS),
 });
 
 export function createSearchRouter(deps: SearchDeps): Router {
@@ -41,15 +42,16 @@ export function createSearchRouter(deps: SearchDeps): Router {
     if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? QUERY_REQUIRED);
     const { q } = parsed.data;
 
-    let embedder: Embedder;
+    let models: EmbeddingModels;
     try {
-      embedder = await deps.search.loadEmbedder();
+      models = await deps.search.loadModels();
     } catch (err) {
       // name only, like the boot-time warm-up: load errors can carry cache paths or URLs
       console.error(`[search] embedding model unavailable: ${err instanceof Error ? err.name : "unknown"}`);
       throw new HttpError(503, "search is temporarily unavailable");
     }
-    const embedding = await embedder.embedQuery(q);
+    if (!queryFitsModel(models.tokenizer, q)) throw new HttpError(400, QUERY_TOO_LONG);
+    const embedding = await models.embedder.embedQuery(q);
     const results = await searchChunks(pool, userId, q, embedding, SEARCH_TOP_K);
     res.status(200).json({ results });
   });

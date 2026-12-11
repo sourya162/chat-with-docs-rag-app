@@ -15,6 +15,7 @@ import {
   searchChunks,
   swapInReadyVersion,
 } from "../src/db/queries.js";
+import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import { INGEST_REASONS } from "../src/ingest/errors.js";
 import type { SearchResult } from "../src/retrieval/rrf.js";
 import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
@@ -358,9 +359,9 @@ describe("GET /search", () => {
       uploadsDir: "/nonexistent-uploads-dir",
       ingestion: recordingIngestion(),
       search: {
-        loadEmbedder: async () => {
+        loadModels: async () => {
           if (modelFails) throw new Error("model download failed at /secret/cache/path");
-          return embedder;
+          return { tokenizer: await loadBgeTokenizer(), embedder };
         },
       },
     });
@@ -426,6 +427,20 @@ describe("GET /search", () => {
     expect(tooLong.status).toBe(400);
     expect(tooLong.body).toEqual({ error: `q must be at most ${MAX_QUERY_CHARS} characters` });
     expect(embedder.queries).toHaveLength(2);
+  });
+
+  it("a query within 500 characters but over the model's 512 tokens is 400 'q is too long', never a 500", async () => {
+    const { token } = await login();
+    // 500 code points, 760 tokens with the prefix (a combining mark is 2 tokens, '.' is 1)
+    const dense = "\u09cb.".repeat(250);
+    expect([...dense]).toHaveLength(MAX_QUERY_CHARS);
+    const res = await get(dense, token);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "q is too long" });
+    expect(embedder.queries).toEqual([]); // refused before embedding
+    // 500 CJK characters = 510 tokens with the prefix: still fits
+    expect((await get("\u6f22".repeat(MAX_QUERY_CHARS), token)).status).toBe(200);
+    expect(loggedText()).not.toContain("\u09cb");
   });
 
   it("missing, empty, whitespace-only or repeated q is 400; stop words and punctuation are 200", async () => {

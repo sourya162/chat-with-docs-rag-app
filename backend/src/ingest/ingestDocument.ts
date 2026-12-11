@@ -15,7 +15,7 @@ import {
   swapInReadyVersion,
 } from "../db/queries.js";
 import { isErrno, resolveInside, unlinkIfExists } from "../documents/storage.js";
-import type { Embedder, Tokenizer } from "../embedding/types.js";
+import type { EmbeddingModels } from "../embedding/types.js";
 import { type Chunk, chunkPage } from "./chunker.js";
 import { INGEST_REASONS, IngestError, type IngestReason } from "./errors.js";
 import { itemsToBlocks } from "./layout.js";
@@ -24,10 +24,8 @@ import type { IngestJob } from "./queue.js";
 
 export const EMBED_BATCH_SIZE = 16;
 
-export interface IngestModels {
-  tokenizer: Tokenizer;
-  embedder: Embedder;
-}
+/** Same shape as search uses: one tokenizer + embedder pair. */
+export type IngestModels = EmbeddingModels;
 
 export interface IngestDeps {
   pool: pg.Pool;
