@@ -4,11 +4,11 @@ import { Router } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { getUserId, requireAuth } from "../auth/requireAuth.js";
-import { type AuthConfig, MAX_QUERY_CHARS, SEARCH_TOP_K } from "../config.js";
+import { type AuthConfig, SEARCH_TOP_K } from "../config.js";
 import { searchChunks } from "../db/queries.js";
 import type { EmbeddingModels } from "../embedding/types.js";
 import { HttpError } from "../http/errors.js";
-import { QUERY_TOO_LONG, queryFitsModel } from "../retrieval/query.js";
+import { QUERY_TOO_LONG, queryFitsModel, questionText } from "../retrieval/query.js";
 
 export interface SearchDeps {
   pool: pg.Pool;
@@ -19,17 +19,8 @@ export interface SearchDeps {
   };
 }
 
-const QUERY_REQUIRED = "q is required";
-const QUERY_TOO_MANY_CHARS = `q must be at most ${MAX_QUERY_CHARS} characters`;
-
 /** Fixed messages only: the query text is never echoed back or logged. Length in code points. */
-const searchQuery = z.object({
-  q: z
-    .string(QUERY_REQUIRED)
-    .trim()
-    .refine((q) => q.length > 0, QUERY_REQUIRED)
-    .refine((q) => [...q].length <= MAX_QUERY_CHARS, QUERY_TOO_MANY_CHARS),
-});
+const searchQuery = z.object({ q: questionText("q") });
 
 export function createSearchRouter(deps: SearchDeps): Router {
   const { pool } = deps;
@@ -39,7 +30,7 @@ export function createSearchRouter(deps: SearchDeps): Router {
   router.get("/", async (req, res) => {
     const userId = getUserId(req);
     const parsed = searchQuery.safeParse(req.query);
-    if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? QUERY_REQUIRED);
+    if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "q is required");
     const { q } = parsed.data;
 
     let models: EmbeddingModels;
