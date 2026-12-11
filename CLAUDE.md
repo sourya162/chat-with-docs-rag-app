@@ -65,6 +65,11 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - never truncate silently: chunk tokens are counted with bge's own tokenizer incl. [CLS]/[SEP] (<= 400, else throw); `createBgeEmbedder` refuses > 512. changing the model means changing tokenizer + limits together.
 - only `swapInReadyVersion()` (one txn, queries.ts) may set a document `ready`; old version's file is unlinked AFTER commit via `resolveInside()`. `recoverInterruptedDocuments()` (startup, before listen) is the 2nd documented cross-user query, besides the trigger.
 - ingestion logs: doc id, counts, ms, reason codes only. `error_message` only from `INGEST_REASONS`. never log chunk text, filenames, paths or raw error messages.
+- /chat (`chat/answerQuestion.ts`): searchChunks -> `isConfident` (any `vectorSimilarity >= SIMILARITY_MIN` 0.55 OR `keywordScore >= KEYWORD_MIN` 0.2, never RRF score; else not-found, no LLM call) -> prompt (`chat/prompt.ts`, the only prompt text) -> `generateAnswer` -> `validateAnswer` -> `numbersAreGrounded` -> `saveExchange`. thresholds from a 6-chunk spike (off-topic <= 0.493, weakest answerable 0.611): re-tune on a real table-heavy pdf via /search.
+- citations come ONLY from our search results; model text only picks which [n]. any NOT_FOUND / no marker / out-of-range [n] / 2+ digit number not in a cited chunk or the question -> "I couldn't find this in your documents." derived numbers (sums, conversions) are false not-founds ON PURPOSE.
+- `message_citations.source_number` (002) = the [n] the stored answer uses. not-found exchanges are saved too (no citations, so delete/re-upload never removes them). a 503 saves nothing.
+- gemini: 30 s budget for ALL attempts, 3 tries on 429/5xx/network, timeout not retried, other 4xx -> 503 unavailable. key only in the `x-goog-api-key` header. logs: attempt, status, counts, reason codes, ms.
+- generator is injected: `createApp({..., generator})`. tests use `fakeGenerator()` (captures prompts) or `unusedGenerator()` (throws).
 - ingestion is injected: `createApp({..., ingestion})`. tests use the real tokenizer + fake embedder + `queue.whenIdle()`; the real model loads only in `npm run test:real` (never in `npm test`, the Stop hook runs it).
 
 ## how to work with me
