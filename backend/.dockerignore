@@ -6,3 +6,5 @@ uploads
 *.log
 .model-cache
 scripts
+.env*
+*.pem
