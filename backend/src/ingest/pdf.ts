@@ -15,10 +15,17 @@ export interface PositionedText {
   height: number;
 }
 
+/** One page's text plus its vertical extent (PDF user space), for finding page headers/footers. */
+export interface PageText {
+  items: PositionedText[];
+  bottom: number;
+  top: number;
+}
+
 export interface PdfHandle {
   numPages: number;
   /** Text items of one page (1-based). Page resources are released after reading. */
-  pageText(pageNumber: number): Promise<PositionedText[]>;
+  pageText(pageNumber: number): Promise<PageText>;
   close(): Promise<void>;
 }
 
@@ -74,7 +81,8 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
           const fontSize = Math.hypot(c, d) || Math.hypot(a, b) || item.height;
           items.push({ str: item.str, x, y, width: item.width, height: item.height || fontSize });
         }
-        return items;
+        const [, y0 = 0, , y1 = 0] = page.view;
+        return { items, bottom: Math.min(y0, y1), top: Math.max(y0, y1) };
       } catch (err) {
         if (err instanceof IngestError) throw err;
         throw new IngestError("unreadable"); // broken content stream, fonts, ...

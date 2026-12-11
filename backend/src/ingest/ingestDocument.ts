@@ -140,7 +140,7 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
     let tableChunks = 0;
     let tableRowSplits = 0;
     for (let page = 1; page <= pdf.numPages; page++) {
-      const blocks = itemsToBlocks(await deadline.race(pdf.pageText(page)));
+      const blocks = itemsToBlocks((await deadline.race(pdf.pageText(page))).items);
       const result = chunkPage(blocks, page, tokenizer);
       if (chunkIndex + result.chunks.length > limits.maxChunks) throw new IngestError("tooMuchText");
       tableRowSplits += result.tableRowSplits;

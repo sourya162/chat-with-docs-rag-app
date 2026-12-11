@@ -25,7 +25,7 @@ async function pagesOf(bytes: Buffer): Promise<Block[][]> {
   const pdf = await openPdf(new Uint8Array(bytes));
   try {
     const pages: Block[][] = [];
-    for (let p = 1; p <= pdf.numPages; p++) pages.push(itemsToBlocks(await pdf.pageText(p)));
+    for (let p = 1; p <= pdf.numPages; p++) pages.push(itemsToBlocks((await pdf.pageText(p)).items));
     return pages;
   } finally {
     await pdf.close();
@@ -126,7 +126,7 @@ describe("adversarial layout", () => {
     const pdf = await openPdf(new Uint8Array(await scatteredCharsPdf(19_000)));
     let items: PositionedText[];
     try {
-      items = await pdf.pageText(1);
+      items = (await pdf.pageText(1)).items;
     } finally {
       await pdf.close();
     }
