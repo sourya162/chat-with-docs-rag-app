@@ -178,9 +178,17 @@ export async function insertChunks(db: pg.Pool, userId: string, documentId: stri
   );
 }
 
-/** Partial chunks of a failed job. */
+/**
+ * Partial chunks of a failed job. Never touches a 'ready' document: if a swap's COMMIT succeeded but the
+ * client saw an error, the job's failure path must not wipe the now-searchable version.
+ */
 export async function deleteChunksForDocument(db: pg.Pool, userId: string, documentId: string): Promise<void> {
-  await db.query("DELETE FROM chunks WHERE document_id = $1 AND user_id = $2", [documentId, userId]);
+  await db.query(
+    `DELETE FROM chunks c USING documents d
+     WHERE c.document_id = $1 AND c.user_id = $2
+       AND d.id = c.document_id AND d.user_id = c.user_id AND d.status <> 'ready'`,
+    [documentId, userId],
+  );
 }
 
 /** processing -> error with a fixed, user-facing reason. false if the row is gone or no longer processing. */
@@ -195,14 +203,15 @@ export async function markDocumentError(db: pg.Pool, userId: string, documentId:
 
 export type SwapResult = { swapped: false } | { swapped: true; replacedStoragePaths: string[] };
 
-const SWAP_ATTEMPTS = 2;
+/** n versions finishing together need up to n-1 retries; 5 covers 5 at once. */
+const SWAP_ATTEMPTS = 5;
 
 /**
  * THE re-upload swap, in ONE transaction: lock the new (still processing) row, lock whichever
  * 'ready' row(s) exist for the same (user_id, filename), hard-delete them (cascades remove their
  * chunks, the trigger removes chat that cited them), then mark the new row ready.
  * Last to finish wins. If another swap for the same name committed between our snapshot and our
- * UPDATE, documents_one_ready_per_name raises 23505: retry once, which then sees and replaces it.
+ * UPDATE, documents_one_ready_per_name raises 23505: retry (up to SWAP_ATTEMPTS), which then sees and replaces it.
  * Returns the replaced rows' storage paths so the caller unlinks the files AFTER commit.
  * { swapped: false } if the new row is gone (deleted mid-run) or no longer processing.
  */

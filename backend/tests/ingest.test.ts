@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { CHUNK_MAX_TOKENS, EMBEDDING_DIMS } from "../src/config.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
-import { insertChunks, insertDocumentNextVersion, recoverInterruptedDocuments, swapInReadyVersion } from "../src/db/queries.js";
+import { deleteChunksForDocument, insertChunks, insertDocumentNextVersion, recoverInterruptedDocuments, swapInReadyVersion } from "../src/db/queries.js";
 import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import type { Embedder, Tokenizer } from "../src/embedding/types.js";
 import { createIngestionQueue } from "../src/ingest/createIngestion.js";
@@ -476,6 +476,29 @@ describe("version swap (re-upload supersedes)", () => {
       const replaced = [ra, rb].flatMap((r) => (r.swapped ? r.replacedStoragePaths : []));
       expect(replaced).toHaveLength(1);
     }
+  });
+
+  it("five swaps racing on five connections: all succeed, exactly one ready row", async () => {
+    const user = await createUser();
+    for (let round = 0; round < 10; round++) {
+      const name = `race5-${round}.pdf`;
+      const ids: string[] = [];
+      for (let k = 0; k < 5; k++) ids.push(await processingDoc(user.id, name, Buffer.from("%PDF-")));
+      const results = await Promise.all(ids.map((id) => swapInReadyVersion(pool, user.id, id, 1)));
+      expect(results.every((r) => r.swapped)).toBe(true);
+      expect(await readyIds(user.id, name)).toHaveLength(1);
+      expect(results.flatMap((r) => (r.swapped ? r.replacedStoragePaths : []))).toHaveLength(4);
+    }
+  });
+
+  it("deleteChunksForDocument never removes a ready document's chunks", async () => {
+    const user = await createUser();
+    const id = await upload(user.token, await multiPagePdf(1), "ready.pdf");
+    await queue.whenIdle();
+    const before = await chunksOf(id);
+    expect(before.length).toBeGreaterThan(0);
+    await deleteChunksForDocument(pool, user.id, id);
+    expect(await chunksOf(id)).toEqual(before);
   });
 
   it("the old version is being deleted by the user mid-swap: the swap waits for the lock, then completes", async () => {
