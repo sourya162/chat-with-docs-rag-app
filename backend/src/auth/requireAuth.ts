@@ -6,7 +6,7 @@ import { verifyToken } from "./tokens.js";
 
 // The security boundary for every protected route.
 // Every failure gives the same 401 body, so callers learn nothing about why.
-const UNAUTHORIZED = { error: "unauthorized" } as const;
+export const UNAUTHORIZED = { error: "unauthorized" } as const;
 // "Bearer <header>.<payload>.<signature>", scheme case-insensitive (RFC 7235), base64url parts.
 const BEARER_RE = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i;
 

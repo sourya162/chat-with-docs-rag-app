@@ -6,7 +6,7 @@ import { createUser, getUserByEmail, getUserById } from "../db/queries.js";
 import { HttpError } from "../http/errors.js";
 import { type VerifyPassword, hashPassword, makeDummyHash, verifyPassword } from "./passwords.js";
 import { formatZodError, loginBody, registerBody } from "./schemas.js";
-import { getUserId, requireAuth } from "./requireAuth.js";
+import { UNAUTHORIZED, getUserId, requireAuth } from "./requireAuth.js";
 import { signToken } from "./tokens.js";
 
 export interface AuthDeps {
@@ -56,7 +56,7 @@ export function createAuthRouter(deps: AuthDeps): Router {
   router.get("/me", requireAuth(deps), async (req, res) => {
     const user = await getUserById(pool, getUserId(req));
     if (!user) {
-      res.status(401).json({ error: "unauthorized" }); // deleted between requireAuth and here
+      res.status(401).json(UNAUTHORIZED); // deleted between requireAuth and here
       return;
     }
     res.status(200).json({ id: user.id, email: user.email });
