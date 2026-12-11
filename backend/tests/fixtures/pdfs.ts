@@ -313,3 +313,72 @@ export function sectionRowsPdf(): Promise<Buffer> {
     line(doc, "Note: ratios follow the internal methodology and are unaudited for this period. MARKER-PROSE-2", 72, 270, 9);
   });
 }
+
+// ---------- headers ----------
+const HEADER_XS = [72, 240, 320, 400];
+export const WRAPPED_ROWS = [
+  ["Parcel volume", "4,210", "3,980", "+5.8"],
+  ["Returns handled", "612", "655", "-6.6"],
+  ["Average weight (kg)", "2.4", "2.3", "+4.3"],
+  ["Late deliveries", "87", "102", "-14.7"],
+];
+export const WRAPPED_HEADER = ["Line item", "Current quarter", "Prior quarter", "Change (%)"];
+
+/**
+ * A header wrapped over two lines ("Current" / "quarter"). With `oneCellTop`, a third header line
+ * above it holds a single cell over column 3 ("Restated"), so it is not part of the multi-cell run.
+ */
+export function wrappedHeaderPdf(oneCellTop = false): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Operations were steady through the period, as this opening paragraph explains at some length. MARKER-PROSE-1", 72, 60, 9);
+    let y = 110;
+    if (oneCellTop) {
+      drawRow(doc, ["", "", "Restated", ""], HEADER_XS, y);
+      y += 12;
+    }
+    drawRow(doc, ["Line item", "Current", "Prior", "Change"], HEADER_XS, y);
+    drawRow(doc, ["", "quarter", "quarter", "(%)"], HEADER_XS, y + 12);
+    WRAPPED_ROWS.forEach((row, r) => drawRow(doc, row, HEADER_XS, y + 28 + r * 14));
+  });
+}
+
+export const NUMERIC_FIRST_ROWS = [
+  ["Alpha", "12.5", "13.0"],
+  ["Beta", "8.1", "7.9"],
+  ["Gamma", "15.0", "14.2"],
+  ["Delta", "3.3", "3.9"],
+];
+/** A table with no header at all: its first row is data. Long prose above it, a blank line apart. */
+export function numericFirstPdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Measurements from the field trial are listed below for each test plot and both sampling rounds, without column titles. MARKER-PROSE-1", 72, 72, 8);
+    NUMERIC_FIRST_ROWS.forEach((row, r) => drawRow(doc, row, HEADER_XS, 120 + r * 14));
+  });
+}
+
+export const YEAR_HEADER = ["Item", "2024", "2023"];
+export const YEAR_ROWS = [
+  ["Revenue", "5,120", "4,870"],
+  ["Costs", "3,300", "3,150"],
+  ["Margin", "1,820", "1,720"],
+];
+export function yearHeaderPdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Two-year comparison. MARKER-PROSE-1", 72, 72);
+    [YEAR_HEADER, ...YEAR_ROWS].forEach((row, r) => drawRow(doc, row, HEADER_XS, 120 + r * 14));
+  });
+}
+
+export const TEXT_TABLE = [
+  ["Feature", "Basic", "Pro"],
+  ["Export", "No", "Yes"],
+  ["Sharing", "Yes", "Yes"],
+  ["Audit log", "No", "Yes"],
+];
+/** A table with no numbers at all. */
+export function textTablePdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Plan comparison. MARKER-PROSE-1", 72, 72);
+    TEXT_TABLE.forEach((row, r) => row.forEach((cell, c) => line(doc, cell, [72, 240, 320][c] ?? 0, 120 + r * 14)));
+  });
+}

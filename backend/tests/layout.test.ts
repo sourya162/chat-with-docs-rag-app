@@ -8,6 +8,7 @@ import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.j
 import {
   BIG_TABLE_HEADER,
   NOTE_HEADER,
+  NUMERIC_FIRST_ROWS,
   NOTE_LINE,
   NOTE_ROWS,
   RUNNING_FOOTER,
@@ -15,7 +16,12 @@ import {
   SECTION_BODY,
   SECTION_HEADER,
   TABLE_HEADER,
+  TEXT_TABLE,
   TOTALS_FOOTER,
+  WRAPPED_HEADER,
+  WRAPPED_ROWS,
+  YEAR_HEADER,
+  YEAR_ROWS,
   TABLE_ROWS,
   bigTablePdf,
   bigTableRows,
@@ -23,6 +29,7 @@ import {
   encryptedPdf,
   manyPagesPdf,
   multiPagePdf,
+  numericFirstPdf,
   pageOfOnePdf,
   runningFooterPdf,
   runningFooterRows,
@@ -30,10 +37,13 @@ import {
   scatteredCharsPdf,
   sectionRowsPdf,
   tableNoteRowPdf,
+  textTablePdf,
   tablePdf,
   totalRow,
   totalRowsPdf,
   twoColumnPdf,
+  wrappedHeaderPdf,
+  yearHeaderPdf,
 } from "./fixtures/pdfs.js";
 
 /** Same two passes as ingestion: running-line keys of every page first, then layout. */
@@ -84,6 +94,45 @@ describe("table reconstruction", () => {
     const order = ["LEFTSTART", "LEFTEND", "RIGHTSTART", "RIGHTEND"].map((m) => all.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
+describe("table headers", () => {
+  it("merges a header wrapped over two lines into one row", async () => {
+    const [page] = await pagesOf(await wrappedHeaderPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(WRAPPED_HEADER);
+    expect(found[0]?.rows).toEqual(WRAPPED_ROWS);
+  });
+
+  it("attaches a one-cell header line directly above (aligned with a column) and merges it in", async () => {
+    const [page] = await pagesOf(await wrappedHeaderPdf(true));
+    const found = tables(page ?? []);
+    expect(found[0]?.header).toEqual(["Line item", "Current quarter", "Restated Prior quarter", "Change (%)"]);
+    expect(found[0]?.rows).toEqual(WRAPPED_ROWS);
+    expect(text(page ?? [])).not.toContain("Restated");
+  });
+
+  it("a table that starts with a numeric row gets an empty header; the first row stays data", async () => {
+    const [page] = await pagesOf(await numericFirstPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(["", "", ""]);
+    expect(found[0]?.rows).toEqual(NUMERIC_FIRST_ROWS);
+    expect(text(page ?? [])).toContain("MARKER-PROSE-1");
+  });
+
+  it("a header of bare years (2024 | 2023) is a header, not data", async () => {
+    const [page] = await pagesOf(await yearHeaderPdf());
+    expect(tables(page ?? [])[0]?.header).toEqual(YEAR_HEADER);
+    expect(tables(page ?? [])[0]?.rows).toEqual(YEAR_ROWS);
+  });
+
+  it("a table with no numbers keeps its first row as header", async () => {
+    const [page] = await pagesOf(await textTablePdf());
+    expect(tables(page ?? [])[0]?.header).toEqual(TEXT_TABLE[0]);
+    expect(tables(page ?? [])[0]?.rows).toEqual(TEXT_TABLE.slice(1));
   });
 });
 

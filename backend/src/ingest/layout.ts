@@ -8,6 +8,10 @@
 // rows, and most cells short (<= 4 words or numeric): two-column prose has aligned columns too, but its
 // cells are long line fragments.
 //
+// Header: the leading rows with no numeric-like cell, merged top to bottom per column (wrapped
+// headers). Aligned header fragments directly above the table join it. A table that starts with
+// numbers gets an empty header, never a promoted data row. A table with no numbers: first row.
+//
 // Page furniture is removed first: "Page N of M" anywhere, and running headers/footers (a text-only line
 // near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
 import type { PageText, PositionedText } from "./pdf.js";
@@ -68,10 +72,11 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
     let j = i;
     while (j < lines.length && inRun(j)) j++;
     for (const piece of splitRun(lines.slice(i, j))) {
-      const table = piece.bands ? asTable(piece.lines, piece.bands) : null;
+      const table = piece.bands ? asTable(piece.lines, piece.bands, pendingText) : null;
       if (table) {
+        pendingText.splice(pendingText.length - table.claimedAbove);
         flushText();
-        blocks.push(table);
+        blocks.push(table.block);
       } else if (piece.bands) {
         pendingText.push(...readColumnByColumn(piece.lines));
       } else {
@@ -337,15 +342,58 @@ function isShortCell(text: string): boolean {
   return NUMERIC_CELL.test(text) || text.split(/\s+/).length <= SHORT_CELL_MAX_WORDS;
 }
 
-function asTable(lines: Line[], bands: Column[]): Block | null {
+interface TableBlock {
+  block: Block;
+  /** lines taken from the end of the prose above (header fragments) */
+  claimedAbove: number;
+}
+
+function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableBlock | null {
   if (bands.length < 2 || bands.length > MAX_TABLE_COLUMNS) return null;
   const rows = lines.map((line) => placeInColumns(bands, line));
   if (rows.filter((r) => r.filter((c) => c !== "").length >= 2).length < MIN_TABLE_ROWS) return null;
   const cells = rows.flat().filter((c) => c !== "");
   const short = cells.filter(isShortCell).length;
   if (short / cells.length < MIN_SHORT_CELL_RATIO) return null;
-  const [header, ...body] = rows;
-  return header ? { kind: "table", header, rows: body } : null;
+
+  const firstData = rows.findIndex((r) => r.some(isNumericLike));
+  if (firstData === -1) {
+    // no numbers anywhere: nothing tells header from data, so the first row is the header
+    const [header, ...body] = rows;
+    return header ? { block: { kind: "table", header, rows: body }, claimedAbove: 0 } : null;
+  }
+  let headerEnd = firstData;
+  const isSectionRow = (r: string[] | undefined): boolean => !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
+  if (headerEnd > 0 && isSectionRow(rows[headerEnd - 1])) headerEnd--; // a lone first-column label: section row
+  const headerRows = rows.slice(0, headerEnd);
+
+  // header fragments directly above (e.g. the first line of a wrapped header, with one cell)
+  const pitch = medianPitch(lines);
+  let top = lines[0];
+  let claimedAbove = 0;
+  for (let k = above.length - 1; k >= 0 && top; k--) {
+    const line = above[k];
+    if (!line || !isDirectlyAbove(line, top, pitch)) break;
+    if (line.cells.some((c) => isNumericLike(c.text)) || !isAligned(bands, line)) break;
+    const row = placeInColumns(bands, line);
+    if (isSectionRow(row)) break; // a lone first-column line above a table is a caption, not header
+    headerRows.unshift(row);
+    claimedAbove++;
+    top = line;
+  }
+  const header = bands.map((_, c) => headerRows.map((r) => r[c] ?? "").filter((t) => t !== "").join(" "));
+  return { block: { kind: "table", header, rows: rows.slice(headerEnd) }, claimedAbove };
+}
+
+function medianPitch(lines: Line[]): number {
+  const gaps = lines.slice(1).map((l, i) => (lines[i]?.y ?? l.y) - l.y).filter((g) => g > 0).sort((a, b) => a - b);
+  return gaps[gaps.length >> 1] ?? 0;
+}
+
+/** No blank line between them: within 2x the font size, or 1.5x the table's row pitch. */
+function isDirectlyAbove(upper: Line, lower: Line, pitch: number): boolean {
+  const gap = upper.y - lower.y;
+  return gap > 0 && gap <= Math.max(2 * Math.max(upper.size, lower.size), 1.5 * pitch);
 }
 
 /** Not a table: probably a multi-column layout. Read each column top to bottom, left column first. O(cells log columns). */
