@@ -27,7 +27,7 @@ services:
     volumes:
       - uploads:/app/uploads   # uploaded PDFs; survives restarts, wiped by `docker compose down -v`
     ports:
-      - "${BACKEND_PORT:-4000}:${BACKEND_PORT:-4000}"
+      - "127.0.0.1:${BACKEND_PORT:-4000}:${BACKEND_PORT:-4000}"   # host-only, like the db
     depends_on:
       db:
         condition: service_healthy
