@@ -7,6 +7,8 @@
 // Second exception: recoverInterruptedDocuments() (startup only) sweeps every user's interrupted
 // 'processing' rows. Everything else filters by user_id.
 import type pg from "pg";
+import { EMBEDDING_DIMS, SEARCH_CANDIDATES } from "../config.js";
+import { type ChunkHit, type KeywordHit, type SearchResult, type VectorHit, fuseRrf } from "../retrieval/rrf.js";
 
 /** Cheap liveness check for /health. Touches no user data. */
 export async function pingDb(db: pg.Pool): Promise<boolean> {
@@ -290,6 +292,104 @@ export async function recoverInterruptedDocuments(db: pg.Pool, reason: string): 
     throw err;
   } finally {
     client.release();
+  }
+}
+
+// ---------- retrieval (every query filters by user_id AND joins a 'ready' document) ----------
+
+/** Columns both searches return. d.status = 'ready' is in every WHERE: processing, error and superseded rows never leak. */
+const SEARCH_SELECT = `c.id::text AS id, c.document_id AS "documentId", d.filename, d.version,
+       c.page_number AS page, c.kind, c.content`;
+
+/**
+ * A leading "-word" is websearch syntax for NOT. Once & is turned into | (below), "| !'word'" would
+ * match nearly every chunk, so the minus is dropped and the word becomes an ordinary search term.
+ */
+function stripNegations(text: string): string {
+  return text.replace(/(^|\s)-+(?=\S)/g, "$1");
+}
+
+/**
+ * The two candidate queries. $1 user_id, $2 query vector literal / query text, $3 candidate count.
+ * Exported only so tests can EXPLAIN the exact statements (index use).
+ * keyword: websearch_to_tsquery ANDs every word; ' & ' -> ' | ' makes it OR while phrases ('4' <-> '200')
+ * stay whole. Lexemes never contain spaces, so ' & ' only ever matches the operator.
+ * Same 'english' config as the generated content_tsv column (migrations/001_init.sql).
+ */
+export const SEARCH_SQL = {
+  vector: `SELECT ${SEARCH_SELECT}, c.embedding <=> $2::vector AS distance
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id AND d.user_id = c.user_id
+       WHERE c.user_id = $1 AND d.user_id = $1 AND d.status = 'ready'
+       ORDER BY c.embedding <=> $2::vector
+       LIMIT $3`,
+  keyword: `SELECT ${SEARCH_SELECT}, ts_rank_cd(c.content_tsv, q.query) AS "keywordScore"
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id AND d.user_id = c.user_id
+       CROSS JOIN (
+         SELECT regexp_replace(websearch_to_tsquery('english', $2)::text, ' & ', ' | ', 'g')::tsquery AS query
+       ) q
+       WHERE c.user_id = $1 AND d.user_id = $1 AND d.status = 'ready'
+         AND c.content_tsv @@ q.query
+       ORDER BY "keywordScore" DESC, c.id
+       LIMIT $3`,
+} as const;
+
+function toVectorLiteral(embedding: number[]): string {
+  if (embedding.length !== EMBEDDING_DIMS || !embedding.every((x) => Number.isFinite(x))) {
+    throw new Error(`searchChunks: query embedding must be ${EMBEDDING_DIMS} finite numbers`);
+  }
+  return `[${embedding.join(",")}]`;
+}
+
+/**
+ * Hybrid search over ALL of the caller's ready documents: vector (cosine, hnsw) + full text, fused with RRF.
+ * Returns up to k chunks with every score; no threshold here (step 6 decides "not found").
+ * Chunk content is untrusted PDF text: returned as data, never logged. The query text is never logged.
+ *
+ * Both searches run on one connection inside one transaction, because
+ * SET LOCAL hnsw.iterative_scan = relaxed_order must not outlive it on a pooled connection.
+ * Without iterative scan, hnsw returns its ef_search nearest rows of ALL users and the user_id filter
+ * runs afterwards: a user with few chunks could get none.
+ */
+export async function searchChunks(
+  db: pg.Pool,
+  userId: string,
+  queryText: string,
+  queryEmbedding: number[],
+  k: number,
+): Promise<SearchResult[]> {
+  if (!Number.isInteger(k) || k < 1 || k > SEARCH_CANDIDATES) {
+    throw new Error(`searchChunks: k must be an integer in 1..${SEARCH_CANDIDATES}`);
+  }
+  const vector = toVectorLiteral(queryEmbedding);
+  const client = await db.connect();
+  let broken = false;
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL hnsw.iterative_scan = relaxed_order");
+    const vectorRows = await client.query<ChunkHit & { distance: number }>(
+      SEARCH_SQL.vector,
+      [userId, vector, SEARCH_CANDIDATES],
+    );
+    const keywordRows = await client.query<KeywordHit>(
+      SEARCH_SQL.keyword,
+      [userId, stripNegations(queryText), SEARCH_CANDIDATES],
+    );
+    await client.query("COMMIT");
+
+    // relaxed_order may return rows slightly out of order: re-sort by exact distance (tie: id).
+    const vectorHits: VectorHit[] = vectorRows.rows
+      .sort((a, b) => a.distance - b.distance || (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+      .map(({ distance, ...hit }) => ({ ...hit, similarity: 1 - distance }));
+    return fuseRrf(vectorHits, keywordRows.rows, k);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {
+      broken = true; // state unknown (maybe still inside the txn): destroy it rather than return it to the pool
+    });
+    throw err;
+  } finally {
+    client.release(broken);
   }
 }
 
