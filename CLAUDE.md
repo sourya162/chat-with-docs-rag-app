@@ -4,7 +4,7 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 
 ## commands
 - run everything: `docker compose up --build`
-- backend tests: `cd backend && npm test` (single file: `npx vitest run tests/<file>`)
+- backend tests: `cd backend && npm test` (single file: `npx vitest run tests/<file>`). needs the db up: `docker compose up -d db`. tests use the `ragapp_test` database on `localhost:5433` (override with `TEST_DATABASE_URL`), drop + recreate its schema, and refuse any db not named `*_test`. db down = tests fail loudly, never skip.
 - typecheck: `cd backend && npx tsc --noEmit`
 - wipe db: `docker compose down -v`
 - env vars are in `.env.example`. never read or commit `.env`.
@@ -19,6 +19,11 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - auth: email + password, bcrypt, JWT. no hosted auth, too much setup for 1 day.
 - pdfs: pdfjs-dist, because i need text positions to rebuild tables. pdf-parse flattens them.
 - run = `docker compose up`. no deployment on purpose.
+- migrations: plain `.sql` files in `backend/migrations/`, run on backend startup by `src/db/migrate.ts` (forward only, checksummed). never edit an applied migration, add a new one.
+- re-upload swap: insert the new row as version = old+1, status `processing`; the old row stays `ready` and searchable. on success, ONE transaction: delete whichever `ready` row exists for (user_id, filename), then mark the new one `ready` (last to finish wins). on failure the new row goes to `error`, the old one is untouched. partial unique index `documents_one_ready_per_name` enforces one ready row. so search must join `documents.status = 'ready'`, or chunks of a still-processing version leak in.
+- citations live in `message_citations` (message_id, document_id, user_id, page_number, quote). assistant messages point to their question via `chat_messages.question_id`.
+- chat cleanup on delete is a DB trigger, not app code: `delete_chat_citing_document()` in `001_init.sql` (BEFORE DELETE on documents) deletes every question whose answer cited the doc, scoped by user_id + document_id; cascades remove the answer and its citations. it's the one data-deleting SQL outside `queries.ts`. hard delete and the swap are just `DELETE FROM documents WHERE id = $1 AND user_id = $2`.
+- composite FKs `(x_id, user_id)` everywhere, so a child row can never point at another user's parent.
 
 ## hard rules (the 6 things from the brief)
 1. every query on documents, chunks or chat_messages filters by user_id. all SQL lives in `backend/src/db/queries.ts`. this includes the keyword search.
