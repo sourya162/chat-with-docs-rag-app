@@ -459,3 +459,124 @@ export function longTextTablePdf(): Promise<Buffer> {
     longTextTableRows().forEach((row, r) => row.forEach((cell, c) => line(doc, cell, [72, 240, 360][c] ?? 0, 70 + r * 14)));
   });
 }
+
+// ---------- keyed table across two pages (layout of a real course handout, generic words) ----------
+// Font 12. Text inside a wrapped cell is 13.8 pt apart; rows are 18 pt apart (last line of one row to the
+// first line of the next). Cells are centred vertically, so in a 2-line row the key (1 line) sits HALFWAY
+// between the two lines of the wrapped cell (6.9 pt from each: interleaved). In a 3-line row the key sits
+// on the middle line and the outer lines are a full 13.8 pt away (not interleaved).
+export const KEYED_CAPTION = "B. Module Schedule"; // drawn with a trailing ':'
+export const KEYED_HEADER = ["Item No.", "Subject", "Expected Result", "Ref"];
+export const KEYED_PAGE1_ROWS = 22; // the last page-1 row's result cell continues on page 2 (orphan line)
+const KX = [57, 120, 320, 500];
+const KEY_LINE = 13.8;
+const KEY_ROW_GAP = 18;
+
+export interface KeyedRow {
+  key: string;
+  subject: string[];
+  result: string[];
+  ref: string;
+}
+
+export function keyedRows(): KeyedRow[] {
+  return Array.from({ length: 40 }, (_, i) => {
+    const n = i + 1;
+    let subject = [`Subject area ${n}`];
+    let result = [`Describe part ${n}`];
+    if (n % 5 === 1) result = ["Explain the main ideas of", `stage ${n}`];
+    if (n % 7 === 3) subject = ["Signals, Filters, Buffers &", `Queues ${n}`];
+    if (n === 12 || n === 13) subject = ["Storage layers and", "replication methods", `for site ${n}`];
+    if (n === KEYED_PAGE1_ROWS) result = ["Compare the four styles,", "then pick one"];
+    return { key: String(n), subject, result, ref: `REF-${Math.ceil(n / 10)}` };
+  });
+}
+
+/** A row as the table should hold it: every cell's lines joined. */
+export const keyedRowCells = (r: KeyedRow): string[] => [r.key, r.subject.join(" "), r.result.join(" "), r.ref];
+
+/** Draws one row below `cursor` (the y of the previous row's last line); returns this row's last line y. */
+function drawKeyedRow(doc: Doc, row: KeyedRow, cursor: number): number {
+  const lines = Math.max(row.subject.length, row.result.length);
+  const centre = cursor + KEY_ROW_GAP + ((lines - 1) / 2) * KEY_LINE;
+  const cell = (texts: string[], x: number): void =>
+    texts.forEach((t, j) => line(doc, t, x, centre - ((texts.length - 1) / 2) * KEY_LINE + j * KEY_LINE, 12));
+  cell([row.key], KX[0] ?? 0);
+  cell(row.subject, KX[1] ?? 0);
+  cell(row.result, KX[2] ?? 0);
+  cell([row.ref], KX[3] ?? 0);
+  return centre + ((lines - 1) / 2) * KEY_LINE;
+}
+
+/** "Item" / "Subject | Expected Result | Ref" / "No.": centred like the rows. Returns the last line's y. */
+function drawKeyedHeader(doc: Doc, y: number): number {
+  line(doc, "Item", KX[0] ?? 0, y, 12);
+  ["Subject", "Expected Result", "Ref"].forEach((t, c) => line(doc, t, KX[c + 1] ?? 0, y + 6.9, 12));
+  line(doc, "No.", 75, y + 13.8, 12);
+  return y + 13.8;
+}
+
+export type Page2Start = "repeat" | "none" | "different";
+export const DIFFERENT_HEADER = ["Code", "Name", "Owner", "Ref"];
+
+/**
+ * Page 1: a reference line ending in a short "2021" line, the caption (larger font, 13.5 pt below it,
+ * 31 pt above the header), the 2-line header, rows 1-22. Page 2: `repeat` = the same header again,
+ * `none` = no header, `different` = another one-line header; then the orphan 2nd line of row 22's
+ * result cell, then rows 23-40 (or, with `restartKeys`, rows numbered from 1 again). "Page N of 2" footers.
+ */
+export function keyedTablePdf(page2: Page2Start = "repeat", restartKeys = false): Promise<Buffer> {
+  const rows = keyedRows();
+  return render(
+    (doc) => {
+      line(doc, "Further reading: A. Author, Handbook of Scheduling, Example Press, MARKER-PROSE-1", 57, 106.5, 11);
+      line(doc, "2021", 57, 120.5, 11);
+      line(doc, `${KEYED_CAPTION}:`, 57, 134, 12);
+      let cursor = drawKeyedHeader(doc, 165);
+      for (const row of rows.slice(0, KEYED_PAGE1_ROWS)) {
+        cursor = drawKeyedRow(doc, row.key === String(KEYED_PAGE1_ROWS) ? { ...row, result: row.result.slice(0, 1) } : row, cursor);
+      }
+      line(doc, "Page 1 of 2", 480, 800, 11);
+
+      doc.addPage();
+      cursor = 70 - KEY_ROW_GAP;
+      if (page2 === "repeat") cursor = drawKeyedHeader(doc, 70);
+      if (page2 === "different") {
+        DIFFERENT_HEADER.forEach((t, c) => line(doc, t, KX[c] ?? 0, 70, 12));
+        cursor = 70;
+      }
+      cursor += KEY_ROW_GAP;
+      line(doc, rows[KEYED_PAGE1_ROWS - 1]?.result[1] ?? "", KX[2] ?? 0, cursor, 12);
+      rows.slice(KEYED_PAGE1_ROWS).forEach((row, i) => {
+        cursor = drawKeyedRow(doc, restartKeys ? { ...row, key: String(i + 1) } : row, cursor);
+      });
+      line(doc, "Page 2 of 2", 480, 800, 11);
+    },
+    { margin: 0 },
+  );
+}
+
+/** Top-aligned wrapped cells: the notes cell continues BELOW the key line (12 pt pitch), rows 16 pt apart. */
+export const TOP_ALIGNED_HEADER = ["No.", "Task", "Notes"];
+export function topAlignedRows(): string[][] {
+  return Array.from({ length: 8 }, (_, i) => {
+    const n = i + 1;
+    const notes = n % 2 ? [`Check the inputs of step ${n}`, "and record each result", "in the shared log"] : [`Review step ${n}`];
+    return [String(n), `Task ${n}`, ...notes];
+  });
+}
+export const topAlignedCells = (r: string[]): string[] => [r[0] ?? "", r[1] ?? "", r.slice(2).join(" ")];
+export function topAlignedKeyedPdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Work log for the week. MARKER-PROSE-1", 57, 60, 10);
+    TOP_ALIGNED_HEADER.forEach((t, c) => line(doc, t, [57, 120, 320][c] ?? 0, 100, 10));
+    let y = 100;
+    for (const row of topAlignedRows()) {
+      y += 16;
+      line(doc, row[0] ?? "", 57, y, 10);
+      line(doc, row[1] ?? "", 120, y, 10);
+      row.slice(2).forEach((t, j) => line(doc, t, 320, y + j * 12, 10));
+      y += (row.length - 3) * 12;
+    }
+  });
+}

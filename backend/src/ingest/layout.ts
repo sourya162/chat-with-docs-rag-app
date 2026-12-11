@@ -29,9 +29,13 @@ interface Cell {
 }
 
 interface Line {
+  /** baseline of the line (for a merged visual row: its anchor line's) */
   y: number;
   size: number;
   cells: Cell[];
+  /** highest / lowest baseline: equal to y, except for a visual row merged from interleaved lines */
+  top: number;
+  bottom: number;
 }
 
 interface Column {
@@ -55,7 +59,7 @@ export interface PageContext {
 }
 
 export function itemsToBlocks(items: PositionedText[], context?: PageContext): Block[] {
-  const lines = removeFurniture(toLines(items), context);
+  const lines = mergeInterleaved(removeFurniture(toLines(items), context));
   const blocks: Block[] = [];
   let pendingText: Line[] = [];
   const flushText = (): void => {
@@ -134,7 +138,93 @@ function toLine(items: PositionedText[]): Line {
     }
   }
   for (const cell of cells) cell.text = cell.text.replace(/\s+/g, " ").trim();
-  return { y: byX[0]?.y ?? 0, size, cells: cells.filter((c) => c.text !== "") };
+  const y = byX[0]?.y ?? 0;
+  return { y, size, cells: cells.filter((c) => c.text !== ""), top: y, bottom: y };
+}
+
+// ---------- interleaved lines: one visual row ----------
+
+const INTERLEAVE_EM = 0.7; // two baselines of ONE column are never this close: closer lines are side by side
+
+/** Cells of `line` whose x-range overlaps `cell`'s. */
+function overlapping(cells: Cell[], cell: Cell): number {
+  let n = 0;
+  for (const c of cells) if (Math.min(c.right, cell.right) - Math.max(c.x, cell.x) > 0) n++;
+  return n;
+}
+
+/**
+ * A table cell whose text is vertically centred puts its wrapped lines half a line above and below the
+ * row's other cells (e.g. the key). A one-cell line within 0.7 em of an adjacent MULTI-cell line is such a
+ * fragment: it joins the nearer one (the upper on a tie). Two one-cell lines never merge with each other, and
+ * two multi-cell lines never merge, so fragments of neighbouring rows can't be glued together. A fragment
+ * straddling 2+ cells of the line stays on its own. O(lines + cells).
+ */
+function mergeInterleaved(lines: Line[]): Line[] {
+  const anchorOf = new Array<number>(lines.length).fill(-1);
+  let merged = false;
+  lines.forEach((line, i) => {
+    const cell = line.cells[0];
+    if (line.cells.length !== 1 || !cell) return;
+    let best = -1;
+    let bestGap = Number.POSITIVE_INFINITY;
+    for (const j of [i - 1, i + 1]) {
+      const other = lines[j];
+      if (!other || other.cells.length < 2) continue;
+      const gap = Math.abs(other.y - line.y);
+      if (gap >= INTERLEAVE_EM * Math.min(other.size, line.size) || overlapping(other.cells, cell) > 1) continue;
+      if (gap < bestGap) [best, bestGap] = [j, gap];
+    }
+    anchorOf[i] = best;
+    if (best >= 0) merged = true;
+  });
+  if (!merged) return lines;
+  const members = new Map<number, Line[]>();
+  lines.forEach((line, i) => {
+    const a = anchorOf[i] ?? -1;
+    const key = a >= 0 ? a : i;
+    const list = members.get(key);
+    if (list) list.push(line);
+    else members.set(key, [line]);
+  });
+  const out: Line[] = [];
+  lines.forEach((line, i) => {
+    if ((anchorOf[i] ?? -1) >= 0) return;
+    const group = members.get(i) ?? [line];
+    out.push(group.length === 1 ? line : mergeVisualRow(line, group));
+  });
+  return out;
+}
+
+/**
+ * One line from an anchor + its fragments (at most one above, one below: only direct neighbours attach).
+ * A fragment overlapping an anchor cell joins it (above: in front, below: after), else it is a cell of its
+ * own (a header word over an otherwise empty column). O(anchor cells) per fragment.
+ */
+function mergeVisualRow(anchor: Line, group: Line[]): Line {
+  const cells: Cell[] = anchor.cells.map((c) => ({ ...c }));
+  for (const line of group) {
+    if (line === anchor) continue;
+    const above = line.y > anchor.y;
+    for (const cell of line.cells) {
+      const into = cells.find((c) => Math.min(c.right, cell.right) - Math.max(c.x, cell.x) > 0);
+      if (into) {
+        into.text = above ? `${cell.text} ${into.text}` : `${into.text} ${cell.text}`;
+        into.x = Math.min(into.x, cell.x);
+        into.right = Math.max(into.right, cell.right);
+      } else {
+        cells.push({ ...cell });
+      }
+    }
+  }
+  cells.sort((a, b) => a.x - b.x);
+  return {
+    y: anchor.y,
+    size: Math.max(...group.map((l) => l.size)),
+    cells,
+    top: Math.max(...group.map((l) => l.top)),
+    bottom: Math.min(...group.map((l) => l.bottom)),
+  };
 }
 
 // ---------- page furniture ----------
@@ -443,7 +533,7 @@ function medianPitch(lines: Line[]): number {
 
 /** No blank line between them: within 2x the font size, or 1.5x the table's row pitch. */
 function isDirectlyAbove(upper: Line, lower: Line, pitch: number): boolean {
-  const gap = upper.y - lower.y;
+  const gap = upper.bottom - lower.top;
   return gap > 0 && gap <= Math.max(2 * Math.max(upper.size, lower.size), 1.5 * pitch);
 }
 
@@ -465,7 +555,7 @@ function readColumnByColumn(run: Line[]): Line[] {
   buckets.forEach((bucket, ci) => {
     const col = cols[ci];
     for (const { line, texts } of bucket) {
-      out.push({ y: line.y, size: line.size, cells: [{ x: col?.left ?? 0, right: col?.right ?? 0, text: texts.join(" ") }] });
+      out.push({ ...line, cells: [{ x: col?.left ?? 0, right: col?.right ?? 0, text: texts.join(" ") }] });
     }
   });
   return out;
@@ -475,7 +565,7 @@ function readColumnByColumn(run: Line[]): Line[] {
 
 /** The same test toParagraphs uses: a vertical gap over 1.6 line heights, or a jump up (next column). */
 function isParagraphBreak(prev: Line, line: Line): boolean {
-  const gap = prev.y - line.y;
+  const gap = prev.bottom - line.top;
   return gap > 1.6 * Math.max(prev.size, line.size) || gap < 0;
 }
 

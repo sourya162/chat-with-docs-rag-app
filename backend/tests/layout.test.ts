@@ -10,6 +10,10 @@ import {
   CROSS_REFERENCE,
   FIRST_HEADER,
   FIRST_ROWS,
+  KEYED_HEADER,
+  keyedRowCells,
+  keyedRows,
+  keyedTablePdf,
   NOTE_HEADER,
   NUMERIC_FIRST_ROWS,
   NOTE_LINE,
@@ -157,6 +161,17 @@ describe("table headers", () => {
     const [page] = await pagesOf(await textTablePdf());
     expect(tables(page ?? [])[0]?.header).toEqual(TEXT_TABLE[0]);
     expect(tables(page ?? [])[0]?.rows).toEqual(TEXT_TABLE.slice(1));
+  });
+});
+
+describe("wrapped cells (vertically centred)", () => {
+  it("lines half a line above and below the key line are one row: a 2-line cell is one cell, 'Item' / 'No.' one header cell", async () => {
+    const [page1] = await pagesOf(await keyedTablePdf());
+    const found = tables(page1 ?? []);
+    expect(found[0]?.header).toEqual(KEYED_HEADER);
+    const rows = keyedRows();
+    for (const n of [1, 3, 6, 10]) expect(found[0]?.rows).toContainEqual(keyedRowCells(rows[n - 1] as (typeof rows)[number]));
+    expect(found[0]?.rows.some((r) => r[0] === "" && r[2] === "stage 1")).toBe(false); // no torn-off fragment row
   });
 });
 
@@ -351,6 +366,16 @@ describe("adversarial layout", () => {
     expect(prose).toContain("frag0 ");
     expect(prose).toContain(`frag${n - 4}`);
     expect(prose).not.toContain(`frag${n - 3}`);
+  });
+
+  it("a 19,000-cell line with a one-cell fragment half a line above and below: layout finishes within 5 s (worker-enforced)", { timeout: 15_000 }, async () => {
+    const items: PositionedText[] = [];
+    for (let i = 0; i < 19_000; i++) items.push({ str: "w", x: i * 10, y: 500, width: 4, height: 10 });
+    items.push({ str: "above", x: 100, y: 506, width: 20, height: 10 }, { str: "below", x: 100, y: 494, width: 20, height: 10 });
+    const result = await layoutInWorker(items, 5_000);
+    if ("timedOut" in result) throw new Error("layout did not finish within 5 s");
+    expect(text(result.blocks)).toContain("above");
+    expect(text(result.blocks)).toContain("below");
   });
 
   it("a page over the item cap is refused before layout", { timeout: 10_000 }, async () => {
