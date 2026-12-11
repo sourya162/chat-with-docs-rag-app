@@ -9,6 +9,12 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - wipe db: `docker compose down -v`
 - env vars are in `.env.example`. never read or commit `.env`.
 
+## frontend (`frontend/`, Next 16)
+- checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`. `npm run check:proxy` = manual, slow proof of the proxy limits (stub backend).
+- `/api/*` -> `BACKEND_URL` rewrite is baked in at `next build` (Docker: build arg). the rewrite proxy cuts bodies at 10 MB and times out at 30 s by default: keep `proxyClientMaxBodySize` 21mb + `proxyTimeout` 90 s.
+- JWT in sessionStorage (`lib/session.ts`); any 401 except login's -> logout. no NEXT_PUBLIC vars, no third-party requests (system fonts).
+- server text (answers, filenames, snippets, errors) = React text only: no dangerouslySetInnerHTML, no markdown; [n] chips by string split (`lib/citations.ts`).
+
 ## decisions i made (don't swap these without asking)
 - postgres + pgvector, one container for users, docs, chunks and vectors. no pinecone, one less thing to break for the reviewer.
 - hnsw index, not ivfflat. my data is tiny and ivfflat needs lots of rows to work well.
