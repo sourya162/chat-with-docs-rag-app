@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { CHUNK_MAX_TOKENS, EMBEDDING_DIMS } from "../src/config.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
-import { deleteChunksForDocument, insertChunks, insertDocumentNextVersion, recoverInterruptedDocuments, swapInReadyVersion } from "../src/db/queries.js";
+import { deleteChunksForDocument, getDocumentForIngestion, insertChunks, insertDocumentNextVersion, markDocumentError, recoverInterruptedDocuments, swapInReadyVersion } from "../src/db/queries.js";
 import { loadBgeTokenizer } from "../src/embedding/bge.js";
 import type { Embedder, Tokenizer } from "../src/embedding/types.js";
 import { createIngestionQueue } from "../src/ingest/createIngestion.js";
@@ -698,5 +698,26 @@ describe("failure cleanup survives DB blips", () => {
       await restore();
     }
     expect((await docState(id))?.status).toBe("error");
+  });
+});
+
+describe("ingestion queries filter by user_id directly (not only via the composite FK)", () => {
+  it("wrong user_id: the lookup returns nothing and the writes change nothing", async () => {
+    const owner = await createUser();
+    const other = await createUser();
+    const id = await processingDoc(owner.id, "mine.pdf", await multiPagePdf(1));
+    await insertChunks(pool, owner.id, id, [
+      { chunkIndex: 0, pageNumber: 1, kind: "text", content: "owner text", tokenCount: 4, embedding: fakeVector("o") },
+    ]);
+
+    expect(await getDocumentForIngestion(pool, other.id, id)).toBeNull();
+    expect(await getDocumentForIngestion(pool, owner.id, id)).toEqual({ storagePath: `${owner.id}/${id}.pdf` });
+
+    expect(await markDocumentError(pool, other.id, id, INGEST_REASONS.failed)).toBe(false);
+    await deleteChunksForDocument(pool, other.id, id);
+    expect(await swapInReadyVersion(pool, other.id, id, 1)).toEqual({ swapped: false });
+
+    expect(await docState(id)).toEqual({ status: "processing", error_message: null, page_count: null });
+    expect(await chunksOf(id)).toHaveLength(1);
   });
 });
