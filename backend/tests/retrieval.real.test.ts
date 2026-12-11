@@ -2,6 +2,7 @@
 // Retrieval quality: natural-language questions with little word overlap must rank the right chunk top 2.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { isConfident } from "../src/chat/confidence.js";
 import { SEARCH_TOP_K } from "../src/config.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
@@ -16,6 +17,9 @@ const CHUNKS = [
   "Our data retention policy requires deleting customer records after seven years.",
   "The server outage on Tuesday was caused by an expired TLS certificate.",
 ];
+
+// Must NOT pass the step-6 confidence gate (no LLM call). Top similarity was <= 0.493 in the spike.
+const OFF_TOPIC = ["What is the capital of Peru?", "How do I bake sourdough bread?", "Who won the 1998 World Cup?", "Explain photosynthesis"];
 
 const QUESTIONS: Array<[question: string, expected: number]> = [
   ["How much time off do workers get annually?", 1],
@@ -52,6 +56,12 @@ describe("SLOW real bge model: retrieval quality", () => {
         // honest scores: the right chunk was found by the vector search with a real similarity
         const hit = results.find((r) => r.content === CHUNKS[expected]);
         expect(hit?.vectorSimilarity, question).toBeGreaterThan(0.5);
+        // and confident enough to ask the model
+        expect(isConfident(results), question).toBe(true);
+      }
+      for (const question of OFF_TOPIC) {
+        const results = await searchChunks(pool, user.id, question, await embedder.embedQuery(question), SEARCH_TOP_K);
+        expect(isConfident(results), question).toBe(false);
       }
     } finally {
       await pool.query("TRUNCATE users CASCADE");

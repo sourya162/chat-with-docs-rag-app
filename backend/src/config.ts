@@ -72,10 +72,13 @@ export const ANSWER_BACKOFF_MS: readonly number[] = [500, 1500];
 /**
  * "Confident enough to ask the model": ANY of the top results has vectorSimilarity >= SIMILARITY_MIN
  * OR keywordScore >= KEYWORD_MIN. Never the RRF score (rank-based). Below both: "not found", no LLM call.
- * Starting values, see CLAUDE.md for how they were chosen and how to tune them on a real PDF.
+ * Measured with the real model on a small test corpus (step 6 spike): off-topic questions topped out at
+ * 0.493, the weakest answerable paraphrase scored 0.611; 0.55 is the midpoint. Near-miss questions
+ * (same topic, fact absent) pass this gate: the model's NOT_FOUND + citation checks catch those.
+ * Re-tune on a real table-heavy PDF (CLAUDE.md).
  */
-export const SIMILARITY_MIN = 0.6;
-/** ts_rank_cd (normalization 0). One occurrence of one query term scores 0.1: 0.2 needs more than that. */
+export const SIMILARITY_MIN = 0.55;
+/** ts_rank_cd (normalization 0). One occurrence of one query term scores 0.1: 0.2 needs more. Off-topic: 0 in the spike. */
 export const KEYWORD_MIN = 0.2;
 /** Citation snippet: the first N code points of the chunk. */
 export const SNIPPET_CHARS = 200;
