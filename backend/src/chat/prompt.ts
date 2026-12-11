@@ -17,6 +17,7 @@ export const SYSTEM_INSTRUCTION = [
   "- Use only facts stated in the sources. Do not use outside knowledge.",
   "- Cite every claim with the number of the source it comes from, in square brackets, like [1] or [2][3].",
   "- Use only source numbers that exist in this message.",
+  "- Quote figures exactly as they appear in the sources. Never calculate, convert, round or combine numbers.",
   `- If the sources do not contain the answer, reply with exactly ${NOT_FOUND_TOKEN} and nothing else.`,
   "- Be concise. Tables in the sources are markdown; read values from the correct row and column.",
 ].join("\n");

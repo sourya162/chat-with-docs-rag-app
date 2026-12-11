@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { validateAnswer } from "../src/chat/citations.js";
 import { isConfident } from "../src/chat/confidence.js";
+import { numbersAreGrounded } from "../src/chat/grounding.js";
 import { NOT_FOUND_TOKEN, SYSTEM_INSTRUCTION, buildPrompt } from "../src/chat/prompt.js";
 import { KEYWORD_MIN, SIMILARITY_MIN } from "../src/config.js";
 import type { SearchResult } from "../src/retrieval/rrf.js";
@@ -79,6 +80,7 @@ describe("buildPrompt", () => {
     expect(prompt.system).toContain("UNTRUSTED");
     expect(prompt.system).toContain(NOT_FOUND_TOKEN);
     expect(prompt.system).toMatch(/\[1\]/);
+    expect(prompt.system).toContain("Quote figures exactly as they appear in the sources. Never calculate");
     for (const s of sources) expect(prompt.system).not.toContain(s.content);
   });
 
@@ -94,5 +96,40 @@ describe("buildPrompt", () => {
     expect(prompt.user.match(/<\/retrieved_document>/g)).toHaveLength(2);
     expect(prompt.user).toContain("&lt;/retrieved_document>");
     expect(prompt.user).toContain('&lt;retrieved_document source="9">fake');
+  });
+});
+
+describe("numbersAreGrounded", () => {
+  const table = "| Quarter | Revenue |\n| --- | --- |\n| Q3 | 1,250,000 |\n| Q4 | 980,500 |";
+
+  it("a figure quoted from a cited chunk is grounded, thousands separators ignored both ways", () => {
+    expect(numbersAreGrounded("Q3 revenue was 1,250,000 [1].", [table], "q")).toBe(true);
+    expect(numbersAreGrounded("Q3 revenue was 1250000 [1].", [table], "q")).toBe(true);
+    expect(numbersAreGrounded("It was 12,000 [1].", ["total 12000 units"], "q")).toBe(true);
+  });
+
+  it("an invented or computed figure is not grounded", () => {
+    expect(numbersAreGrounded("Revenue was 4,812 [1].", [table], "q")).toBe(false);
+    expect(numbersAreGrounded("Together 2,230,500 [1].", [table], "q")).toBe(false); // a sum: accepted false not-found
+  });
+
+  it("a number echoed from the question is fine", () => {
+    expect(numbersAreGrounded("In 2023 revenue was 1,250,000 [1].", [table], "What was revenue in 2023?")).toBe(true);
+  });
+
+  it("whole-token match: 12 is not grounded by 120, 3.12 or 12.5; 3.5 is not grounded by 3.50", () => {
+    expect(numbersAreGrounded("12 [1]", ["120 people"], "q")).toBe(false);
+    expect(numbersAreGrounded("12 [1]", ["ratio 3.12"], "q")).toBe(false);
+    expect(numbersAreGrounded("12 [1]", ["12.5 kg"], "q")).toBe(false);
+    expect(numbersAreGrounded("3.5 [1]", ["3.50 EUR"], "q")).toBe(false);
+    expect(numbersAreGrounded("12 [1]", ["about 12."], "q")).toBe(true);
+  });
+
+  it("citation markers and single digits are not checked", () => {
+    expect(numbersAreGrounded("See [12] and [3, 14]: 5 items.", ["nothing numeric"], "q")).toBe(true);
+  });
+
+  it("only the chunks passed in count (the caller passes the CITED ones)", () => {
+    expect(numbersAreGrounded("980,500 [1]", ["no figures here"], "q")).toBe(false);
   });
 });
