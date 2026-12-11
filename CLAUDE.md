@@ -70,6 +70,11 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - citations come ONLY from our search results; model text only picks which [n] and scores which piece of the chunk is the snippet (`chat/snippet.ts`: table = header + best row, prose = best 200-char window, else chunk start). any NOT_FOUND / no marker / out-of-range [n] / 2+ digit number not in a cited chunk or the question -> "I couldn't find this in your documents." derived numbers (sums, conversions) are false not-founds ON PURPOSE.
 - `message_citations.source_number` (002) = the [n] the stored answer uses. not-found exchanges are saved too (no citations, so delete/re-upload never removes them). a 503 saves nothing.
 - gemini: 30 s budget for ALL attempts, 3 tries on 429/5xx/network, timeout not retried, other 4xx -> 503 unavailable. key only in the `x-goog-api-key` header. logs: attempt, status, counts, reason codes, ms.
+- injection (step 9, `chat/prompt.ts`): every tag carries a fresh per-request nonce (`id="..."`), the system instruction a fresh canary; lookalike/role tags in chunk, filename and question are escaped (`&lt;`); filename = one line, controls/bidi/zero-width removed, <= 120 chars. never filter document text by regex.
+- output guard (`chat/outputGuard.ts`), after generate: canary/nonce/8-word system-instruction shingle -> `prompt_leak`; > 1500 chars -> `too_long` (never truncated); validate; any URL / link target not in a CITED chunk (checked on the raw text) -> `unlisted_url`; then `toPlainText` (images/HTML gone, links -> label), re-validate, grounding.
+- known gap: plain attacker prose with a valid [n], no numbers/links, passes every check (needs a semantic judge). tests: `injection.test.ts` (pure) + `injectionChat.test.ts` (compromised fake model).
+- `backend/scripts/injection-eval.ts` = live eval vs real Gemini through the running stack, run by hand only (never in npm test, never reads .env).
+- frontend: render answers and filenames as plain text, never HTML/markdown.
 - generator is injected: `createApp({..., generator})`. tests use `fakeGenerator()` (captures prompts) or `unusedGenerator()` (throws).
 - ingestion is injected: `createApp({..., ingestion})`. tests use the real tokenizer + fake embedder + `queue.whenIdle()`; the real model loads only in `npm run test:real` (never in `npm test`, the Stop hook runs it).
 
