@@ -69,6 +69,19 @@ export const ANSWER_MAX_ATTEMPTS = 3;
 /** Sleep before retry 2, retry 3. Skipped (-> busy) if it would not fit in the remaining budget. */
 export const ANSWER_BACKOFF_MS: readonly number[] = [500, 1500];
 
+/**
+ * "Confident enough to ask the model": ANY of the top results has vectorSimilarity >= SIMILARITY_MIN
+ * OR keywordScore >= KEYWORD_MIN. Never the RRF score (rank-based). Below both: "not found", no LLM call.
+ * Starting values, see CLAUDE.md for how they were chosen and how to tune them on a real PDF.
+ */
+export const SIMILARITY_MIN = 0.6;
+/** ts_rank_cd (normalization 0). One occurrence of one query term scores 0.1: 0.2 needs more than that. */
+export const KEYWORD_MIN = 0.2;
+/** Citation snippet: the first N code points of the chunk. */
+export const SNIPPET_CHARS = 200;
+/** GET /chat returns at most this many exchanges (the newest). */
+export const HISTORY_LIMIT = 100;
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
   const read = (name: string): string => {
