@@ -15,3 +15,44 @@
 body {
   @apply bg-stone-50 text-stone-900 antialiased;
 }
+
+/* Motion: CSS only, and only for people who haven't asked for less of it. Outside this query the
+   classes below do nothing, so the UI is fully static under prefers-reduced-motion: reduce. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes slide-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  /* tab switch on the auth screen */
+  .anim-fade-in {
+    animation: fade-in 180ms ease-out both;
+  }
+  /* a chat message appearing */
+  .anim-slide-in {
+    animation: slide-in 220ms ease-out both;
+  }
+  /* button press */
+  .press {
+    transition:
+      transform 100ms ease-out,
+      background-color 150ms ease-out,
+      color 150ms ease-out;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}

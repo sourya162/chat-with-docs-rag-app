@@ -43,7 +43,7 @@ export function DocumentRow({ doc, note, justUpdated, confirming, deleting, busy
 
   return (
     <li
-      className={`rounded-lg border p-3 transition-colors ${justUpdated ? "border-accent bg-accent-soft/60" : "border-stone-200"}`}
+      className={`rounded-lg border p-3 motion-safe:transition-colors ${justUpdated ? "border-accent bg-accent-soft/60" : "border-stone-200"}`}
       onKeyDown={(e) => {
         if (confirming && e.key === "Escape") onCancelDelete();
       }}
@@ -56,7 +56,7 @@ export function DocumentRow({ doc, note, justUpdated, confirming, deleting, busy
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
             <span className="font-medium text-stone-600">v{doc.version}</span>
             <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${STATUS_STYLE[doc.status]}`}>
-              {doc.status === "processing" && <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-stone-500" />}
+              {doc.status === "processing" && <span aria-hidden="true" className="size-1.5 motion-safe:animate-pulse rounded-full bg-stone-500" />}
               {STATUS_LABEL[doc.status]}
             </span>
             <span>{formatBytes(doc.size)}</span>

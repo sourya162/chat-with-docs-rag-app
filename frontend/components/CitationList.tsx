@@ -18,7 +18,7 @@ export function CitationList({ citations, activeN }: { citations: readonly Citat
             key={c.n}
             ref={active ? activeRef : undefined}
             aria-current={active ? "true" : undefined}
-            className={`rounded-lg border px-3 py-2 text-xs transition-colors ${
+            className={`rounded-lg border px-3 py-2 text-xs motion-safe:transition-colors ${
               active ? "border-accent bg-accent-soft ring-1 ring-accent" : "border-stone-200 bg-stone-50"
             }`}
           >
