@@ -54,7 +54,8 @@ export async function answerQuestion(
   if (!isConfident(results)) return notFound("weak_evidence");
 
   // AnswerServiceError propagates: the route turns it into 503 and nothing is saved.
-  const text = await deps.generator.generateAnswer(buildPrompt(question, results));
+  const { prompt } = buildPrompt(question, results);
+  const text = await deps.generator.generateAnswer(prompt);
 
   const check = validateAnswer(text, results.length);
   if (!check.found) return notFound("no_valid_citation");

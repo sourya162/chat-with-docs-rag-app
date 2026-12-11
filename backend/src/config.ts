@@ -82,6 +82,12 @@ export const SIMILARITY_MIN = 0.55;
 export const KEYWORD_MIN = 0.2;
 /** Citation snippet: the first N code points of the chunk. */
 export const SNIPPET_CHARS = 200;
+/** Longest answer accepted from the model, in code points. Longer -> "not found" (never truncated). */
+export const ANSWER_MAX_CHARS = 1500;
+/** A filename goes into the prompt as at most this many code points (one line, controls removed). */
+export const PROMPT_FILENAME_CHARS = 120;
+/** An answer containing this many consecutive words of the system instruction is a prompt leak. */
+export const LEAK_SHINGLE_WORDS = 8;
 /** GET /chat returns at most this many exchanges (the newest). */
 export const HISTORY_LIMIT = 100;
 
