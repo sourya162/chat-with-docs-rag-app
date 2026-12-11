@@ -139,7 +139,8 @@ function toLine(items: PositionedText[]): Line {
 // ---------- page furniture ----------
 
 const EDGE_BAND = 0.08; // top/bottom share of the page where running headers/footers live
-const EDGE_LINES = 3; // per edge: bounds pass-1 memory on adversarial pages
+const EDGE_LINES = 3; // per edge: with MAX_KEY_CHARS, bounds pass-1 memory to ~6 short keys per page
+const MAX_KEY_CHARS = 200; // running headers/footers are short; a longer line is never furniture
 const PAGE_N_OF_M = /\s*\bpage\s+\d+\s*(?:of|\/)\s*\d+\s*$/i;
 const NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 
@@ -179,10 +180,11 @@ function lineKey(line: Line): string {
   return line.cells.map((c) => c.text).join(" ").toLowerCase().replace(/\d/g, "#").replace(/\s+/g, " ").trim();
 }
 
-/** Pass 1: the keys of one page's edge lines (deduplicated). */
+/** Pass 1: the keys of one page's short edge lines (deduplicated). Kept for every page, so bounded. */
 export function edgeLineKeys(page: PageText): string[] {
   const lines = stripPageNumbers(toLines(page.items));
-  return [...new Set([...edgeLines(lines, page.bottom, page.top)].map(lineKey))];
+  const keys = [...edgeLines(lines, page.bottom, page.top)].map(lineKey).filter((k) => k.length <= MAX_KEY_CHARS);
+  return [...new Set(keys)];
 }
 
 /** Keys seen on 2+ pages. */

@@ -235,6 +235,19 @@ describe("page furniture", () => {
   });
 });
 
+describe("running-line keys (pass 1)", () => {
+  const page = (str: string): PageText => ({ items: [{ str, x: 40, y: 820, width: 100, height: 8 }], bottom: 0, top: 842 });
+
+  it("a short edge line gives a digit-normalised key", () => {
+    expect(edgeLineKeys(page("Acme Report 2024"))).toEqual(["acme report ####"]);
+  });
+
+  it("an edge line over 200 chars gives no key, so pass 1 never holds page-sized strings", () => {
+    expect(edgeLineKeys(page("x".repeat(10_000)))).toEqual([]);
+    expect(edgeLineKeys(page("y".repeat(200)))).toHaveLength(1);
+  });
+});
+
 describe("pages and failures", () => {
   it("keeps text on its own page", async () => {
     const pages = await pagesOf(await multiPagePdf(3));
