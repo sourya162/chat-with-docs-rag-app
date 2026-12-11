@@ -1,5 +1,5 @@
 // Real tokenizer + embedder: Xenova/bge-small-en-v1.5 via @xenova/transformers (quantized), fully local.
-// The model downloads on first use into MODEL_CACHE_DIR (step 10 bakes it into the image).
+// Locally the model downloads on first use into MODEL_CACHE_DIR; the Docker image bakes it in (embedding/prefetch.ts).
 import { AutoTokenizer, env, pipeline } from "@xenova/transformers";
 import { BGE_QUERY_PREFIX, EMBEDDING_DIMS, EMBEDDING_MODEL, MODEL_CACHE_DIR, MODEL_MAX_TOKENS } from "../config.js";
 import type { Embedder, Tokenizer } from "./types.js";

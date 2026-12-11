@@ -4,8 +4,11 @@ Next.js 16 (App Router) + Tailwind 4 + TypeScript. One page: login/register, the
 
 ## Run locally
 
+The whole stack (db + backend + this frontend) runs with one command: see **Run** in the root
+[README](../README.md). To work on the frontend outside Docker:
+
 ```sh
-docker compose up -d --build db backend     # from the repo root; needs .env (JWT_SECRET, GEMINI_API_KEY)
+docker compose up -d --build db backend     # from the repo root; needs .env (see the root README)
 cd frontend
 npm install
 npm run build && npm start                  # http://localhost:3000
@@ -22,8 +25,8 @@ The browser only calls same-origin `/api/*`. `next.config.ts` rewrites that to `
 BACKEND_URL=http://backend:4000 npm run build
 ```
 
-Docker (step 10) passes it as a build arg: `ARG BACKEND_URL` then `ENV BACKEND_URL=$BACKEND_URL` before
-`RUN npm run build`. `next dev` reads it when it starts. There are no `NEXT_PUBLIC_*` variables and no
+The `Dockerfile` takes it as a build arg (`ARG BACKEND_URL` then `ENV BACKEND_URL=$BACKEND_URL` before
+`RUN npm run build`); `docker-compose.yml` passes `http://backend:4000`. `next dev` reads it when it starts. There are no `NEXT_PUBLIC_*` variables and no
 secrets in the frontend.
 
 ## Proxy limits (verified, not assumed)
@@ -50,7 +53,7 @@ The cloned body is held in memory, so each in-flight upload costs up to ~21 MB o
 - **Next.js telemetry is off.** By default `next dev/build/start` send anonymous usage data to Vercel
   (`telemetry.nextjs.org`). The npm scripts set `NEXT_TELEMETRY_DISABLED=1`, so use `npm run build`,
   not a bare `npx next build`. The prefix is sh syntax (macOS, Linux, Docker); on Windows cmd set the
-  variable yourself. The Dockerfile (step 10) must set `ENV NEXT_TELEMETRY_DISABLED=1` too, because
+  variable yourself. The `Dockerfile` sets `ENV NEXT_TELEMETRY_DISABLED=1` too (build and runtime), because
   `node server.js` doesn't go through npm.
 
 ## Checks

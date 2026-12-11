@@ -3,7 +3,7 @@
 take-home for ViralLens. users upload PDFs, ask questions, get answers with citations. next.js + tailwind front, express back, all typescript.
 
 ## commands
-- run everything: `docker compose up --build`
+- run everything: `./scripts/setup.sh` (creates `.env` if missing: generated JWT_SECRET, hidden prompt for GEMINI_API_KEY, never overwrites; then `docker compose up --build -d --wait`). with a `.env` already: `docker compose up --build`. app at http://localhost:3000; every port bound to 127.0.0.1.
 - backend tests: `cd backend && npm test` (single file: `npx vitest run tests/<file>`). needs the db up: `docker compose up -d db`. tests use the `ragapp_test` database on `localhost:5433` (override with `TEST_DATABASE_URL`), drop + recreate its schema, and refuse any db not named `*_test`. db down = tests fail loudly, never skip.
 - typecheck: `cd backend && npx tsc --noEmit`
 - wipe db: `docker compose down -v`
@@ -66,7 +66,8 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - ingestion (step 4) must stop quietly if the file or the row vanishes mid-run (ENOENT, 0-row UPDATE), and on the ready swap must also unlink the old version's file via `resolveInside()`.
 - ingestion is async. document status goes processing -> ready or error. never leave one stuck on processing.
 - untrusted PDFs are bounded by caps in `config.ts`: <= 20k text items per page (checked before layout), <= 5k chunks per doc, 15-min job deadline (checked between steps, raced only against non-DB awaits; it can't stop sync code or bound memory, so layout must stay ~O(n log n), guarded by a worker-terminated test in `layout.test.ts`).
-- the embedding model downloads on first use. bake it into the docker image or cache it in a volume so the reviewer's first run doesn't fail or hang.
+- the embedding model is baked into the backend image: a `model` Dockerfile stage runs `dist/embedding/prefetch.js` (`warmBgeModel()`, so the same files runtime loads) into `MODEL_CACHE_DIR` (/app/.model-cache), copied root-owned + read-only (a missing file fails loudly, never a silent runtime download). proof: `docker run --rm --network none --entrypoint node ragapp-backend dist/embedding/prefetch.js`. locally (outside docker) it still downloads on first use.
+- docker: frontend = Next standalone image, `BACKEND_URL` is a BUILD arg (`http://backend:4000`), no env_file (never sees `.env`). healthchecks use node `fetch` (no curl in images); frontend's goes through `/api/health`, so healthy = whole chain. `.env` only reaches the backend at run time via `env_file`; both `.dockerignore`s exclude `.env*`.
 - gemini free tier rate-limits (429). retry with backoff, then return a clear error to the user. never fake an answer.
 - gemini free tier may use prompts to improve google's products. test documents only, never real private ones. say this in the README risks.
 - similarity threshold and chunk size are guesses. tune on a real table-heavy pdf, include questions that should return "not found", and write down what i find.

@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 // BACKEND_URL is read HERE, when `next build` runs (or when `next dev` starts). Rewrites are written
 // into .next/routes-manifest.json, so changing BACKEND_URL on a built app does nothing: rebuild.
-// Docker (step 10): ARG BACKEND_URL + ENV BACKEND_URL=$BACKEND_URL before `RUN npm run build`.
+// Docker: Dockerfile has ARG BACKEND_URL + ENV BACKEND_URL=$BACKEND_URL before `RUN npm run build` (compose passes it).
 function backendUrl(): string {
   const raw = process.env.BACKEND_URL ?? "http://127.0.0.1:4000";
   let url: URL;
