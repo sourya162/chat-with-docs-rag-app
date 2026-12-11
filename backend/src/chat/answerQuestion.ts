@@ -1,6 +1,6 @@
 // POST /chat orchestration: search -> confidence gate -> prompt (fresh nonce + canary) -> generate ->
 // output guard (prompt leak, length) -> validate -> URLs only from cited chunks -> plain text ->
-// re-validate -> ground -> save.
+// leak + validate + URLs again on the plain text -> ground -> save.
 // Every "not sure" path ends in NOT_FOUND_ANSWER with no citations. Citations are built from OUR
 // search results; the model's text only decides WHICH of them it cited.
 // Logs: counts, reason codes and ms only. Never the question, the answer or chunk text.
@@ -82,10 +82,14 @@ export async function answerQuestion(
   // On the RAW text, before links are reduced to their labels, so a hidden target is still seen.
   if (unlistedUrls(raw, rawCheck.cited.map((n) => sourceAt(results, n).content)).length > 0) return notFound("unlisted_url");
 
+  // Stripping tags/comments can reassemble a split canary or extend a URL ("https://a.co<!-- -->/x?d="):
+  // the text the user gets goes through the same checks again.
   const text = toPlainText(raw);
+  if (leaksPrompt(text, prompt.system, secrets)) return notFound("prompt_leak");
   const check = validateAnswer(text, results.length);
   if (!check.found) return notFound("no_valid_citation");
   const cited = check.cited.map((n) => ({ n, r: sourceAt(results, n) }));
+  if (unlistedUrls(text, cited.map(({ r }) => r.content)).length > 0) return notFound("unlisted_url");
   if (!numbersAreGrounded(text, cited.map(({ r }) => r.content), question)) return notFound("ungrounded_number");
 
   const citations = cited.map(({ n, r }) => toCitation(n, r, text));
