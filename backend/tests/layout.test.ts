@@ -36,6 +36,8 @@ import {
   corruptPdf,
   encryptedPdf,
   manyPagesPdf,
+  longTextTablePdf,
+  longTextTableRows,
   multiPagePdf,
   numericFirstPdf,
   paragraphAboveTablePdf,
@@ -140,6 +142,14 @@ describe("table headers", () => {
     const [page] = await pagesOf(await yearHeaderPdf());
     expect(tables(page ?? [])[0]?.header).toEqual(YEAR_HEADER);
     expect(tables(page ?? [])[0]?.rows).toEqual(YEAR_ROWS);
+  });
+
+  it("30 text rows before the first number: the header is capped, so the first row is the header and the rest stay data", async () => {
+    const [page] = await pagesOf(await longTextTablePdf());
+    const [header, ...body] = longTextTableRows();
+    expect(tables(page ?? [])).toHaveLength(1);
+    expect(tables(page ?? [])[0]?.header).toEqual(header);
+    expect(tables(page ?? [])[0]?.rows).toEqual(body);
   });
 
   it("a table with no numbers keeps its first row as header", async () => {

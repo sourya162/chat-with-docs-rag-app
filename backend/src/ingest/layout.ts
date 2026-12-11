@@ -41,6 +41,7 @@ interface Column {
 
 const MIN_TABLE_ROWS = 3;
 const MAX_CAPTION_CHARS = 120;
+const MAX_HEADER_ROWS = 3; // a wrapped header is 2-3 lines; more text rows before the numbers are data
 const MAX_TABLE_COLUMNS = 40;
 const MIN_SHORT_CELL_RATIO = 0.6;
 const SHORT_CELL_MAX_WORDS = 4;
@@ -366,9 +367,12 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
   const short = cells.filter(isShortCell).length;
   if (short / cells.length < MIN_SHORT_CELL_RATIO) return null;
 
+  const isSectionRow = (r: string[] | undefined): boolean => !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
   const firstData = rows.findIndex((r) => r.some(isNumericLike));
-  if (firstData === -1) {
-    // no numbers anywhere: nothing tells header from data, so the first row is the header
+  let headerEnd = firstData;
+  if (headerEnd > 0 && isSectionRow(rows[headerEnd - 1])) headerEnd--; // a lone first-column label: section row
+  if (firstData === -1 || headerEnd > MAX_HEADER_ROWS) {
+    // no numbers, or a mostly-text table: nothing tells header from data, so the first row is the header
     const [header, ...body] = rows;
     if (!header) return null;
     const block: Block = { kind: "table", header, rows: body };
@@ -376,9 +380,6 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
     if (caption) block.caption = caption;
     return { block, claimedAbove: 0 };
   }
-  let headerEnd = firstData;
-  const isSectionRow = (r: string[] | undefined): boolean => !!r && r[0] !== "" && r.filter((c) => c !== "").length === 1;
-  if (headerEnd > 0 && isSectionRow(rows[headerEnd - 1])) headerEnd--; // a lone first-column label: section row
   const headerRows = rows.slice(0, headerEnd);
 
   // header fragments directly above (e.g. the first line of a wrapped header, with one cell)

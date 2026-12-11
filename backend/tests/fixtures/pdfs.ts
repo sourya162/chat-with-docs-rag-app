@@ -441,3 +441,16 @@ export function repeatedTopHeaderPdf(): Promise<Buffer> {
     { margin: 0 },
   );
 }
+
+/** A staff list: 30 text-only rows (header included), then 3 rows with numbers. */
+export function longTextTableRows(): string[][] {
+  const text = Array.from({ length: 29 }, (_, i) => [`Person ${String.fromCharCode(65 + (i % 26))}${i >= 26 ? "x" : ""}`, i % 2 ? "Engineer" : "Analyst", i % 3 ? "Platform" : "Data"]);
+  const numeric = [["Contractors", "12", "4"], ["Interns", "6", "2"], ["Vacancies", "3", "1"]];
+  return [["Name", "Role", "Team"], ...text, ...numeric];
+}
+export function longTextTablePdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Staff list. MARKER-PROSE-1", 72, 40);
+    longTextTableRows().forEach((row, r) => row.forEach((cell, c) => line(doc, cell, [72, 240, 360][c] ?? 0, 70 + r * 14)));
+  });
+}
