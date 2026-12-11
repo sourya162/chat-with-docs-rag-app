@@ -1,9 +1,15 @@
 "use client";
+import { useCallback, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { DocumentsPanel } from "./DocumentsPanel";
 import { buttonQuiet } from "./ui";
 
 export function Workspace({ email }: { email: string }) {
   const { logout } = useAuth();
+  // Bumped when documents disappear (delete, or a re-upload replacing an old version): the backend
+  // removes the Q&A that cited them, so the chat history must be fetched again.
+  const [chatEpoch, setChatEpoch] = useState(0);
+  const onDocumentsRemoved = useCallback(() => setChatEpoch((n) => n + 1), []);
 
   return (
     <div className="min-h-dvh">
@@ -18,7 +24,10 @@ export function Workspace({ email }: { email: string }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[2fr_3fr] lg:py-8" />
+      <main className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[2fr_3fr] lg:py-8">
+        <DocumentsPanel onDocumentsRemoved={onDocumentsRemoved} />
+        <div data-chat-epoch={chatEpoch} />
+      </main>
     </div>
   );
 }
