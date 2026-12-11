@@ -40,7 +40,7 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 3. every answer cites doc + page + short quote. if the best match is too weak, say "couldn't find this in your documents" and skip the LLM call. wrong answer is worse than no answer.
 4. re-uploading the same filename supersedes the old one: old chunks + embeddings are deleted, only the latest version is searchable.
 5. delete is a hard delete: file, document row, chunks, embeddings, chat history.
-6. tables stay whole, as markdown, never split across chunks. every chunk keeps its page number.
+6. tables stay whole, as markdown. only a table over the 400-token chunk budget is split, between whole rows, with the header repeated on every piece (a single row over budget is the one case cut by words, header kept). every chunk keeps its page number, chunks never span pages.
 
 ## gotchas
 - search covers ALL of the user's ready docs, not just one.
@@ -58,6 +58,10 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - gemini free tier may use prompts to improve google's products. test documents only, never real private ones. say this in the README risks.
 - similarity threshold and chunk size are guesses. tune on a real table-heavy pdf, include questions that should return "not found", and write down what i find.
 - one test per hard rule, minimum: user A can't see user B's docs, delete really removes chunks, old version isn't searchable after re-upload.
+- never truncate silently: chunk tokens are counted with bge's own tokenizer incl. [CLS]/[SEP] (<= 400, else throw); `createBgeEmbedder` refuses > 512. changing the model means changing tokenizer + limits together.
+- only `swapInReadyVersion()` (one txn, queries.ts) may set a document `ready`; old version's file is unlinked AFTER commit via `resolveInside()`. `recoverInterruptedDocuments()` (startup, before listen) is the 2nd documented cross-user query, besides the trigger.
+- ingestion logs: doc id, counts, ms, reason codes only. `error_message` only from `INGEST_REASONS`. never log chunk text, filenames, paths or raw error messages.
+- ingestion is injected: `createApp({..., ingestion})`. tests use the real tokenizer + fake embedder + `queue.whenIdle()`; the real model loads only in `npm run test:real` (never in `npm test`, the Stop hook runs it).
 
 ## how to work with me
 - say what you're about to build before you build it
