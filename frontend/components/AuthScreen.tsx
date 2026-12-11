@@ -1,9 +1,12 @@
 "use client";
 import { type FormEvent, useId, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { buttonPrimary, card, errorText, input, label } from "./ui";
+import { type AuthMode, validateEmail, validatePassword } from "@/lib/validation";
+import { buttonPrimary, card, errorText, fieldErrorText, input, label } from "./ui";
 
-type Mode = "login" | "register";
+type Mode = AuthMode;
+type FieldErrors = { email: string | null; password: string | null };
+const NO_FIELD_ERRORS: FieldErrors = { email: null, password: null };
 
 export const ACCOUNT_CREATED = "Account created. Log in now.";
 
@@ -15,21 +18,28 @@ export function AuthScreen({ notice }: { notice: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>(NO_FIELD_ERRORS);
   const emailId = useId();
   const passwordId = useId();
   const hintId = useId();
+  const emailErrorId = useId();
+  const passwordErrorId = useId();
 
   const switchMode = (next: Mode) => {
     setMode(next);
     setError(null);
     setSuccess(null);
+    setFieldErrors(NO_FIELD_ERRORS);
   };
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); // never a GET: the password must not end up in the URL
-    setBusy(true);
     setError(null);
     setSuccess(null);
+    const checked = { email: validateEmail(email), password: validatePassword(password, mode) };
+    setFieldErrors(checked);
+    if (checked.email || checked.password) return; // nothing is sent
+    setBusy(true);
     try {
       if (mode === "login") await login(email, password);
       else {
@@ -92,9 +102,19 @@ export function AuthScreen({ notice }: { notice: string | null }) {
                 autoComplete="email"
                 required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setFieldErrors((f) => ({ ...f, email: null }));
+                }}
+                aria-invalid={fieldErrors.email ? true : undefined}
+                aria-describedby={fieldErrors.email ? emailErrorId : undefined}
                 className={input}
               />
+              {fieldErrors.email && (
+                <p id={emailErrorId} className={fieldErrorText}>
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor={passwordId} className={label}>
@@ -106,10 +126,22 @@ export function AuthScreen({ notice }: { notice: string | null }) {
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-describedby={mode === "register" ? hintId : undefined}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setFieldErrors((f) => ({ ...f, password: null }));
+                }}
+                aria-invalid={fieldErrors.password ? true : undefined}
+                aria-describedby={
+                  [mode === "register" ? hintId : null, fieldErrors.password ? passwordErrorId : null].filter(Boolean).join(" ") ||
+                  undefined
+                }
                 className={input}
               />
+              {fieldErrors.password && (
+                <p id={passwordErrorId} className={fieldErrorText}>
+                  {fieldErrors.password}
+                </p>
+              )}
               {mode === "register" && (
                 <p id={hintId} className="mt-1 text-xs text-stone-500">
                   At least 8 characters.

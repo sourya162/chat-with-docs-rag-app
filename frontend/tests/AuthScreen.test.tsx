@@ -77,3 +77,44 @@ describe("AuthScreen register", () => {
     expect(screen.queryByText("Account created. Log in now.")).toBeNull();
   });
 });
+
+describe("AuthScreen client-side validation", () => {
+  it("an invalid email shows an inline message and sends nothing", async () => {
+    await renderScreen();
+    fill("not-an-email", "password1");
+    submit();
+    const msg = screen.getByText(/valid email address/);
+    expect(emailInput().getAttribute("aria-invalid")).toBe("true");
+    expect(emailInput().getAttribute("aria-describedby")).toBe(msg.id);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a 7-character register password shows an inline message and sends nothing", async () => {
+    await renderScreen();
+    fireEvent.click(tab("Create account"));
+    fill("a@b.co", "1234567");
+    submit();
+    expect(screen.getByText("Password must be at least 8 characters.")).toBeTruthy();
+    expect(passwordInput().getAttribute("aria-invalid")).toBe("true");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("typing in a field clears its message", async () => {
+    await renderScreen();
+    fill("bad", "password1");
+    submit();
+    fireEvent.change(emailInput(), { target: { value: "bad@" } });
+    expect(screen.queryByText(/valid email address/)).toBeNull();
+    expect(emailInput().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("login sends a short password to the server (only register enforces 8)", async () => {
+    fetchMock.mockResolvedValueOnce(json(401, { error: "invalid email or password" }));
+    await renderScreen();
+    fill("a@b.co", "short");
+    submit();
+    expect(await screen.findByText(/invalid email or password/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/at least 8/)).toBeNull();
+  });
+});
