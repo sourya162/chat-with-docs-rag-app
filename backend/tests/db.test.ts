@@ -9,6 +9,7 @@ import type pg from "pg";
 import { createApp } from "../src/app.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
+import { TEST_AUTH } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
 assertIsTestDatabase(TEST_DATABASE_URL);
@@ -322,7 +323,7 @@ describe("chat-cleanup trigger on document delete", () => {
 
 describe("GET /health", () => {
   async function getHealth(p: pg.Pool): Promise<{ status: number; type: string | null; body: unknown }> {
-    const server = createApp(p).listen(0);
+    const server = createApp({ pool: p, auth: TEST_AUTH }).listen(0);
     await new Promise<void>((resolve) => server.once("listening", resolve));
     try {
       const { port } = server.address() as AddressInfo;

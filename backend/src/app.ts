@@ -1,6 +1,9 @@
 import express, { type Express } from "express";
-import type pg from "pg";
+import { type AuthDeps, createAuthRouter } from "./auth/routes.js";
 import { pingDb } from "./db/queries.js";
+import { errorHandler, notFound } from "./http/errors.js";
+
+export type AppDeps = AuthDeps;
 
 // pg connection failures are AggregateErrors with an empty message; fall back to the code.
 function describeError(err: unknown): string {
@@ -10,9 +13,11 @@ function describeError(err: unknown): string {
   return typeof code === "string" ? code : err.name;
 }
 
-export function createApp(pool: pg.Pool): Express {
+export function createApp(deps: AppDeps): Express {
+  const { pool } = deps;
   const app = express();
   app.disable("x-powered-by");
+  app.use(express.json({ limit: "16kb" }));
 
   app.get("/health", async (_req, res) => {
     try {
@@ -27,5 +32,9 @@ export function createApp(pool: pg.Pool): Express {
     res.status(503).json({ status: "error", db: "down" });
   });
 
+  app.use("/auth", createAuthRouter(deps));
+
+  app.use(notFound);
+  app.use(errorHandler);
   return app;
 }

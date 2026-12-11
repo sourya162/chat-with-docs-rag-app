@@ -11,3 +11,45 @@ export async function pingDb(db: pg.Pool): Promise<boolean> {
   const result = await db.query<{ ok: number }>("SELECT 1 AS ok");
   return result.rows[0]?.ok === 1;
 }
+
+// ---------- users (the users table has no user_id: its id IS the user) ----------
+
+export interface PublicUser {
+  id: string;
+  email: string;
+}
+
+export interface UserWithHash extends PublicUser {
+  passwordHash: string;
+}
+
+function isUniqueViolation(err: unknown, constraint: string): boolean {
+  return (
+    typeof err === "object" && err !== null &&
+    "code" in err && err.code === "23505" &&
+    "constraint" in err && err.constraint === constraint
+  );
+}
+
+/** Insert a user. Returns null if the email (case-insensitive) is already registered. */
+export async function createUser(db: pg.Pool, email: string, passwordHash: string): Promise<PublicUser | null> {
+  try {
+    const { rows } = await db.query<PublicUser>(
+      "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email",
+      [email, passwordHash],
+    );
+    return rows[0] ?? null;
+  } catch (err) {
+    if (isUniqueViolation(err, "users_email_lower_key")) return null;
+    throw err;
+  }
+}
+
+/** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */
+export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWithHash | null> {
+  const { rows } = await db.query<UserWithHash>(
+    `SELECT id, email, password_hash AS "passwordHash" FROM users WHERE lower(email) = lower($1)`,
+    [email],
+  );
+  return rows[0] ?? null;
+}

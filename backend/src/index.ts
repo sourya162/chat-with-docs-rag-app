@@ -13,7 +13,7 @@ async function main(): Promise<void> {
       `${migrations.skipped.length} already applied, 0 pending`,
   );
 
-  const app = createApp(pool);
+  const app = createApp({ pool, auth: config.auth });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);
   });

@@ -1,7 +1,14 @@
 // Every env var the backend reads. Keep in sync with .env.example.
+// This is the ONLY place JWT_SECRET is read.
+export interface AuthConfig {
+  jwtSecret: string;
+  tokenTtlSeconds: number;
+  bcryptCost: number;
+}
+
 export interface Config {
   databaseUrl: string;
-  jwtSecret: string;
+  auth: AuthConfig;
   geminiApiKey: string;
   answerModel: string;
   frontendUrl: string;
@@ -9,6 +16,10 @@ export interface Config {
 }
 
 const MIN_JWT_SECRET_LENGTH = 32;
+/** Tokens live 24h. No refresh tokens: after expiry the user logs in again. */
+export const TOKEN_TTL_SECONDS = 24 * 60 * 60;
+/** bcrypt work factor (bcryptjs, pure JS: roughly 250-400 ms per hash/compare). */
+export const BCRYPT_COST = 12;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
@@ -45,5 +56,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`BACKEND_PORT must be an integer between 1 and 65535, got "${portRaw}".`);
   }
 
-  return { databaseUrl, jwtSecret, geminiApiKey, answerModel, frontendUrl, port };
+  return {
+    databaseUrl,
+    auth: { jwtSecret, tokenTtlSeconds: TOKEN_TTL_SECONDS, bcryptCost: BCRYPT_COST },
+    geminiApiKey,
+    answerModel,
+    frontendUrl,
+    port,
+  };
 }
