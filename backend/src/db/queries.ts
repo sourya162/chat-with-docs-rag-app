@@ -45,6 +45,11 @@ export async function createUser(db: pg.Pool, email: string, passwordHash: strin
   }
 }
 
+export async function getUserById(db: pg.Pool, id: string): Promise<PublicUser | null> {
+  const { rows } = await db.query<PublicUser>("SELECT id, email FROM users WHERE id = $1", [id]);
+  return rows[0] ?? null;
+}
+
 /** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */
 export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWithHash | null> {
   const { rows } = await db.query<UserWithHash>(

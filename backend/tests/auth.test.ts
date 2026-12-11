@@ -1,5 +1,5 @@
 // Auth against ragapp_test over real HTTP: register, login, requireAuth, /auth/me.
-import { decodeJwt, decodeProtectedHeader } from "jose";
+import { SignJWT, decodeJwt, decodeProtectedHeader } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { verifyPassword } from "../src/auth/passwords.js";
 import { runMigrations } from "../src/db/migrate.js";
@@ -217,6 +217,85 @@ describe("POST /auth/login", () => {
       expect(res.status, JSON.stringify(json)).toBe(400);
       expect(res.body).toEqual({ error: expect.any(String) });
     }
+  });
+});
+
+// ---------- token forgery helpers ----------
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+const b64url = (obj: object): string => Buffer.from(JSON.stringify(obj)).toString("base64url");
+const nowSec = (): number => Math.floor(Date.now() / 1000);
+
+async function forge(
+  claims: Record<string, unknown>,
+  opts: { alg?: string; secret?: string } = {},
+): Promise<string> {
+  const token = await new SignJWT(claims)
+    .setProtectedHeader({ alg: opts.alg ?? "HS256", typ: "JWT" })
+    .sign(enc(opts.secret ?? TEST_AUTH.jwtSecret));
+  secretsSeen.add(token);
+  return token;
+}
+
+function me(authorization?: string) {
+  return request(`${app.url}/auth/me`, authorization === undefined ? {} : { headers: { authorization } });
+}
+
+describe("GET /auth/me + requireAuth", () => {
+  it("returns 200 {id, email} for a valid token (scheme is case-insensitive)", async () => {
+    const { id, token } = await registerAndLogin("me@x.com");
+    const res = await me(`Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ id, email: "me@x.com" });
+    expect((await me(`bearer ${token}`)).status).toBe(200);
+  });
+
+  it("returns the same 401 {error: 'unauthorized'} for every bad header or token", async () => {
+    const { id, token } = await registerAndLogin("victim@x.com");
+    const { id: otherId } = await registerAndLogin("other@x.com");
+    const now = nowSec();
+    const valid = { sub: id, iat: now, exp: now + 3600 };
+    const [, validPayload, validSig] = token.split(".");
+
+    const cases: Array<[string, string | undefined]> = [
+      ["missing header", undefined],
+      ["empty header", ""],
+      ["Basic scheme", "Basic dXNlcjpwYXNz"],
+      ["Bearer without token", "Bearer"],
+      ["Bearer + space only", "Bearer "],
+      ["two-part token", "Bearer a.b"],
+      ["token without scheme", token],
+      ["other scheme with valid token", `Token ${token}`],
+      ["trailing junk after token", `Bearer ${token} extra`],
+      ["wrong secret", `Bearer ${await forge(valid, { secret: "some-other-secret-0123456789abcdef0123456789" })}`],
+      ["expired", `Bearer ${await forge({ sub: id, iat: now - 2 * 86400, exp: now - 86400 })}`],
+      ["alg none, empty signature", `Bearer ${b64url({ alg: "none", typ: "JWT" })}.${b64url(valid)}.`],
+      ["alg none, fake signature", `Bearer ${b64url({ alg: "none", typ: "JWT" })}.${b64url(valid)}.${validSig}`],
+      ["HS512 with the right secret", `Bearer ${await forge(valid, { alg: "HS512" })}`],
+      ["HS384 with the right secret", `Bearer ${await forge(valid, { alg: "HS384" })}`],
+      ["tampered payload (other user's sub)", `Bearer ${token.split(".")[0]}.${b64url({ ...decodeJwt(token), sub: otherId })}.${validSig}`],
+      ["tampered header (alg none, real sig)", `Bearer ${b64url({ alg: "none", typ: "JWT" })}.${validPayload}.${validSig}`],
+      ["sub not a uuid", `Bearer ${await forge({ ...valid, sub: "1 OR 1=1" })}`],
+      ["sub missing", `Bearer ${await forge({ iat: now, exp: now + 3600 })}`],
+      ["exp missing", `Bearer ${await forge({ sub: id, iat: now })}`],
+      ["garbage", "Bearer not.a.jwt"],
+    ];
+
+    for (const [name, header] of cases) {
+      const res = await me(header);
+      expect(res.status, name).toBe(401);
+      expect(res.body, name).toEqual({ error: "unauthorized" });
+    }
+    // and the real token still works, so the 401s above aren't a broken endpoint
+    expect((await me(`Bearer ${token}`)).status).toBe(200);
+  });
+
+  it("returns 401 when the token's user no longer exists", async () => {
+    const { id, token } = await registerAndLogin("gone@x.com");
+    expect((await me(`Bearer ${token}`)).status).toBe(200);
+    await pool.query("DELETE FROM users WHERE id = $1", [id]);
+    const res = await me(`Bearer ${token}`);
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "unauthorized" });
   });
 });
 

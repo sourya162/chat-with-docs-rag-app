@@ -2,10 +2,11 @@ import { Router } from "express";
 import type pg from "pg";
 import type { z } from "zod";
 import type { AuthConfig } from "../config.js";
-import { createUser, getUserByEmail } from "../db/queries.js";
+import { createUser, getUserByEmail, getUserById } from "../db/queries.js";
 import { HttpError } from "../http/errors.js";
 import { type VerifyPassword, hashPassword, makeDummyHash, verifyPassword } from "./passwords.js";
 import { formatZodError, loginBody, registerBody } from "./schemas.js";
+import { getUserId, requireAuth } from "./requireAuth.js";
 import { signToken } from "./tokens.js";
 
 export interface AuthDeps {
@@ -49,6 +50,16 @@ export function createAuthRouter(deps: AuthDeps): Router {
     const matches = await verify(password, user ? user.passwordHash : await dummyHash);
     if (!user || !matches) throw new HttpError(401, INVALID_CREDENTIALS);
     res.status(200).json({ token: await signToken(user.id, auth) });
+  });
+
+  // Exists to prove requireAuth works.
+  router.get("/me", requireAuth(deps), async (req, res) => {
+    const user = await getUserById(pool, getUserId(req));
+    if (!user) {
+      res.status(401).json({ error: "unauthorized" }); // deleted between requireAuth and here
+      return;
+    }
+    res.status(200).json({ id: user.id, email: user.email });
   });
 
   return router;
