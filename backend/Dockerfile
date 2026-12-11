@@ -14,5 +14,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
+# Uploads live on a named volume mounted here. A new, empty named volume copies this
+# directory's ownership, so the non-root node user can write to it.
+RUN mkdir -p /app/uploads && chown node:node /app/uploads && chmod 700 /app/uploads
 USER node
 CMD ["node", "dist/index.js"]

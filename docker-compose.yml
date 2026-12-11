@@ -24,6 +24,8 @@ services:
   backend:
     build: ./backend
     env_file: .env
+    volumes:
+      - uploads:/app/uploads   # uploaded PDFs; survives restarts, wiped by `docker compose down -v`
     ports:
       - "${BACKEND_PORT:-4000}:${BACKEND_PORT:-4000}"
     depends_on:
@@ -33,3 +35,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:
