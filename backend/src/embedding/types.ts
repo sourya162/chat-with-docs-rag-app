@@ -1,0 +1,11 @@
+// Injected into ingestion (and later retrieval) so tests can use a fake embedder with the real tokenizer.
+
+export interface Tokenizer {
+  /** Token count as the model sees it, INCLUDING special tokens ([CLS], [SEP]). */
+  countTokens(text: string): number;
+}
+
+export interface Embedder {
+  /** One L2-normalized 384-dim vector per input, same order. Must refuse (throw) rather than truncate. */
+  embed(texts: string[]): Promise<number[][]>;
+}

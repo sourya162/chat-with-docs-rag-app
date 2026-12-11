@@ -17,5 +17,7 @@ COPY migrations ./migrations
 # Uploads live on a named volume mounted here. A new, empty named volume copies this
 # directory's ownership, so the non-root node user can write to it.
 RUN mkdir -p /app/uploads && chown node:node /app/uploads && chmod 700 /app/uploads
+# The embedding model downloads here on first use (step 10 bakes it into the image instead).
+RUN mkdir -p /app/.model-cache && chown node:node /app/.model-cache
 USER node
 CMD ["node", "dist/index.js"]

@@ -28,6 +28,21 @@ export const BCRYPT_COST = 12;
  */
 export const UPLOADS_DIR = fileURLToPath(new URL("../uploads/", import.meta.url));
 
+// ---------- ingestion: constants on purpose, NOT env vars ----------
+/** Where @xenova/transformers caches the model: <backend>/.model-cache locally (gitignored), /app/.model-cache in the container. */
+export const MODEL_CACHE_DIR = fileURLToPath(new URL("../.model-cache/", import.meta.url));
+/** Local embedding model. Quantized (q8, 32 MB): cosine >= 0.994 vs fp32 in the step-4 spike. */
+export const EMBEDDING_MODEL = "Xenova/bge-small-en-v1.5";
+export const EMBEDDING_DIMS = 384;
+/** bge-small's real input limit (tokenizer.model_max_length), incl. [CLS]/[SEP]. The model truncates past it SILENTLY. */
+export const MODEL_MAX_TOKENS = 512;
+/** Chunk budget, counted with the model's own tokenizer incl. special tokens. */
+export const CHUNK_MAX_TOKENS = 400;
+/** Approximate prose overlap between consecutive chunks on the same page. */
+export const OVERLAP_TOKENS = 50;
+/** PDFs with more pages end in status 'error'. */
+export const MAX_PAGES = 300;
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
   const read = (name: string): string => {

@@ -4,3 +4,4 @@ tests
 uploads
 .env
 *.log
+.model-cache
