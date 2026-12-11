@@ -401,3 +401,132 @@ export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWi
   );
   return rows[0] ?? null;
 }
+
+// ---------- chat (every query filters by user_id; citations also join documents on (id, user_id)) ----------
+
+/** A citation as the client sees it. Built from OUR chunk data, never from model text. */
+export interface ChatCitation {
+  n: number;
+  documentId: string;
+  filename: string;
+  version: number;
+  page: number;
+  snippet: string;
+}
+
+export interface ExchangeToSave {
+  question: string;
+  answer: string;
+  /** Empty for a not-found answer. */
+  citations: ChatCitation[];
+}
+
+export type SaveExchangeResult = { saved: true } | { saved: false; reason: "cited_document_gone" };
+
+const CITATION_DOCUMENT_FK = "message_citations_document_id_user_id_fkey";
+
+function isForeignKeyViolation(err: unknown, constraint: string): boolean {
+  return (
+    typeof err === "object" && err !== null &&
+    "code" in err && err.code === "23503" &&
+    "constraint" in err && err.constraint === constraint
+  );
+}
+
+/**
+ * One transaction: question row, answer row (question_id -> question), one citation per cited source.
+ * If a cited document was deleted (or superseded) while the answer was generated, the composite FK
+ * fails: everything is rolled back and { saved: false } is returned, so the caller never keeps an
+ * answer built on a document the user has removed. The FK check takes KEY SHARE on the document row,
+ * so a DELETE that starts after it waits for this commit, and its trigger then removes this Q&A.
+ */
+export async function saveExchange(db: pg.Pool, userId: string, exchange: ExchangeToSave): Promise<SaveExchangeResult> {
+  const client = await db.connect();
+  let broken = false;
+  try {
+    await client.query("BEGIN");
+    const q = await client.query<{ id: string }>(
+      `INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', $2) RETURNING id`,
+      [userId, exchange.question],
+    );
+    const questionId = q.rows[0]?.id;
+    const a = await client.query<{ id: string }>(
+      `INSERT INTO chat_messages (user_id, role, content, question_id) VALUES ($1, 'assistant', $2, $3) RETURNING id`,
+      [userId, exchange.answer, questionId],
+    );
+    const answerId = a.rows[0]?.id;
+    if (questionId === undefined || answerId === undefined) throw new Error("saveExchange: insert returned no id");
+    if (exchange.citations.length > 0) {
+      await client.query(
+        `INSERT INTO message_citations (message_id, user_id, document_id, page_number, quote, source_number)
+         SELECT $1, $2, x.document_id, x.page_number, x.quote, x.source_number
+         FROM unnest($3::uuid[], $4::int[], $5::text[], $6::int[])
+           AS x(document_id, page_number, quote, source_number)`,
+        [
+          answerId,
+          userId,
+          exchange.citations.map((c) => c.documentId),
+          exchange.citations.map((c) => c.page),
+          exchange.citations.map((c) => c.snippet),
+          exchange.citations.map((c) => c.n),
+        ],
+      );
+    }
+    await client.query("COMMIT");
+    return { saved: true };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {
+      broken = true;
+    });
+    if (isForeignKeyViolation(err, CITATION_DOCUMENT_FK)) return { saved: false, reason: "cited_document_gone" };
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
+
+export interface ChatExchange {
+  /** The question's id. */
+  id: string;
+  question: string;
+  answer: string;
+  /** True iff the answer has citations (a not-found answer never has any). */
+  found: boolean;
+  createdAt: string;
+  citations: ChatCitation[];
+}
+
+/** The caller's last `limit` exchanges, oldest first (newest last). */
+export async function listChatHistory(db: pg.Pool, userId: string, limit: number): Promise<ChatExchange[]> {
+  const exchanges = await db.query<{ id: string; answerId: string; question: string; answer: string; createdAt: Date }>(
+    `SELECT q.id, a.id AS "answerId", q.content AS question, a.content AS answer, q.created_at AS "createdAt"
+     FROM chat_messages q
+     JOIN chat_messages a ON a.question_id = q.id AND a.user_id = q.user_id
+     WHERE q.user_id = $1 AND a.user_id = $1 AND q.role = 'user'
+     ORDER BY q.created_at DESC, q.id DESC
+     LIMIT $2`,
+    [userId, limit],
+  );
+  const rows = exchanges.rows.reverse();
+  if (rows.length === 0) return [];
+
+  const citations = await db.query<ChatCitation & { messageId: string }>(
+    `SELECT c.message_id AS "messageId", c.source_number AS n, c.document_id AS "documentId",
+            d.filename, d.version, c.page_number AS page, c.quote AS snippet
+     FROM message_citations c
+     JOIN documents d ON d.id = c.document_id AND d.user_id = c.user_id
+     WHERE c.user_id = $1 AND d.user_id = $1 AND c.message_id = ANY($2::uuid[])
+     ORDER BY c.source_number`,
+    [userId, rows.map((r) => r.answerId)],
+  );
+  const byAnswer = new Map<string, ChatCitation[]>();
+  for (const { messageId, ...citation } of citations.rows) {
+    const list = byAnswer.get(messageId) ?? [];
+    list.push(citation);
+    byAnswer.set(messageId, list);
+  }
+  return rows.map((r) => {
+    const cited = byAnswer.get(r.answerId) ?? [];
+    return { id: r.id, question: r.question, answer: r.answer, found: cited.length > 0, createdAt: r.createdAt.toISOString(), citations: cited };
+  });
+}

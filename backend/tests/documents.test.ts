@@ -422,7 +422,7 @@ describe("DELETE /documents/:id", () => {
       [user.id, qId],
     );
     await pool.query(
-      "INSERT INTO message_citations (message_id, document_id, user_id, page_number, quote) VALUES ($1, $2, $3, 1, 'x')",
+      "INSERT INTO message_citations (message_id, document_id, user_id, page_number, quote, source_number) VALUES ($1, $2, $3, 1, 'x', 1)",
       [a.rows[0]?.id, id, user.id],
     );
     const unrelated = await pool.query<{ id: string }>(

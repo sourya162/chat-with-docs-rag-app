@@ -66,15 +66,15 @@ async function insertQA(userId: string, citedDocIds: string[]): Promise<{ q: str
      VALUES ($1, 'assistant', 'answer', $2) RETURNING id`,
     [userId, q],
   )).id;
-  for (const docId of citedDocIds) await insertCitation(a, docId, userId);
+  for (const [i, docId] of citedDocIds.entries()) await insertCitation(a, docId, userId, i + 1);
   return { q, a };
 }
 
-async function insertCitation(messageId: string, documentId: string, userId: string): Promise<void> {
+async function insertCitation(messageId: string, documentId: string, userId: string, sourceNumber = 1): Promise<void> {
   await pool.query(
-    `INSERT INTO message_citations (message_id, document_id, user_id, page_number, quote)
-     VALUES ($1, $2, $3, 1, 'Revenue grew 12%')`,
-    [messageId, documentId, userId],
+    `INSERT INTO message_citations (message_id, document_id, user_id, page_number, quote, source_number)
+     VALUES ($1, $2, $3, 1, 'Revenue grew 12%', $4)`,
+    [messageId, documentId, userId, sourceNumber],
   );
 }
 
@@ -101,7 +101,7 @@ let secondRun: Awaited<ReturnType<typeof runMigrations>>;
 beforeAll(async () => {
   await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
   const first = await runMigrations(pool);
-  expect(first.applied).toEqual(["001_init.sql"]);
+  expect(first.applied).toEqual(["001_init.sql", "002_citation_number.sql"]);
   secondRun = await runMigrations(pool); // must not error
 });
 
@@ -113,8 +113,8 @@ afterAll(async () => {
 describe("migrations", () => {
   it("are idempotent: second run applies nothing", async () => {
     expect(secondRun.applied).toEqual([]);
-    expect(secondRun.skipped).toEqual(["001_init.sql"]);
-    expect(await one<{ n: string }>("SELECT count(*) AS n FROM schema_migrations")).toEqual({ n: "1" });
+    expect(secondRun.skipped).toEqual(["001_init.sql", "002_citation_number.sql"]);
+    expect(await one<{ n: string }>("SELECT count(*) AS n FROM schema_migrations")).toEqual({ n: "2" });
   });
 });
 
@@ -309,8 +309,8 @@ describe("chat-cleanup trigger on document delete", () => {
     expect(await messageExists(qa5.a)).toBe(true);
 
     // B's message citing A's doc, and A's message citing B's doc: both rejected by composite FKs.
-    await expect(insertCitation(qa5.a, X, B)).rejects.toMatchObject({ code: "23503" });
-    await expect(insertCitation(qa2.a, Z, A)).rejects.toMatchObject({ code: "23503" });
+    await expect(insertCitation(qa5.a, X, B, 9)).rejects.toMatchObject({ code: "23503" });
+    await expect(insertCitation(qa2.a, Z, A, 9)).rejects.toMatchObject({ code: "23503" });
   });
 
   it("d. deleting a whole user still works with the trigger in place", async () => {
