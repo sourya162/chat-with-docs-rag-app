@@ -47,6 +47,11 @@ The cloned body is held in memory, so each in-flight upload costs up to ~21 MB o
   `Content-Security-Policy: frame-ancestors 'none'`. No strict CSP: App Router's inline bootstrap
   scripts would need per-request nonces (a `proxy.ts` + dynamic rendering). Follow-up.
 - No third-party requests: system fonts, no analytics, no CDN.
+- **Next.js telemetry is off.** By default `next dev/build/start` send anonymous usage data to Vercel
+  (`telemetry.nextjs.org`). The npm scripts set `NEXT_TELEMETRY_DISABLED=1`, so use `npm run build`,
+  not a bare `npx next build`. The prefix is sh syntax (macOS, Linux, Docker); on Windows cmd set the
+  variable yourself. The Dockerfile (step 10) must set `ENV NEXT_TELEMETRY_DISABLED=1` too, because
+  `node server.js` doesn't go through npm.
 
 ## Checks
 
