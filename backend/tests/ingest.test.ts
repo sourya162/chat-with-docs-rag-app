@@ -17,6 +17,7 @@ import { type IngestJob, IngestionQueue } from "../src/ingest/queue.js";
 import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
 import {
   BIG_TABLE_HEADER,
+  brokenPageTreePdf,
   TABLE_HEADER,
   TABLE_ROWS,
   bigTablePdf,
@@ -238,6 +239,7 @@ describe("ingestion: failures end in 'error' with a fixed reason and no chunks",
     ["password-protected", encryptedPdf, INGEST_REASONS.password],
     ["301 pages", () => manyPagesPdf(301), INGEST_REASONS.tooManyPages],
     ["corrupt (%PDF- + garbage)", corruptPdf, INGEST_REASONS.unreadable],
+    ["opens, but page 2 is broken (page tree cycle): page 1's chunks removed", brokenPageTreePdf, INGEST_REASONS.unreadable],
   ];
   for (const [name, make, reason] of cases) {
     it(name, async () => {

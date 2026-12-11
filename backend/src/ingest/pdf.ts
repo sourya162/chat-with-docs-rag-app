@@ -57,7 +57,12 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
   return {
     numPages: doc.numPages,
     async pageText(pageNumber) {
-      const page = await doc.getPage(pageNumber);
+      let page;
+      try {
+        page = await doc.getPage(pageNumber);
+      } catch {
+        throw new IngestError("unreadable"); // broken page tree / page dictionary
+      }
       try {
         const content = await page.getTextContent();
         // Refuse before layout: its cost grows with the item count, and an adversarial page can have 100k+.
@@ -70,6 +75,9 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
           items.push({ str: item.str, x, y, width: item.width, height: item.height || fontSize });
         }
         return items;
+      } catch (err) {
+        if (err instanceof IngestError) throw err;
+        throw new IngestError("unreadable"); // broken content stream, fonts, ...
       } finally {
         page.cleanup();
       }

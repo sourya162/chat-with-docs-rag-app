@@ -166,6 +166,16 @@ export function encryptedPdf(): Promise<Buffer> {
   });
 }
 
+/** Opens fine (2 pages) and page 1 reads, but page 2 is a cycle back to the page tree: pdfjs throws at page time. */
+export async function brokenPageTreePdf(): Promise<Buffer> {
+  const good = (await multiPagePdf(2)).toString("latin1");
+  const pagesObj = /(\d+) 0 obj\s*<<\s*\/Type \/Pages/.exec(good)?.[1];
+  if (!pagesObj) throw new Error("fixture: no /Pages object");
+  const broken = good.replace(/\/Kids \[(\d+) 0 R (\d+) 0 R\]/, `/Kids [$1 0 R ${pagesObj} 0 R]`);
+  if (broken === good) throw new Error("fixture: /Kids not found");
+  return Buffer.from(broken, "latin1");
+}
+
 /** Starts with %PDF- (passes the upload check) but is garbage. */
 export function corruptPdf(): Buffer {
   return Buffer.concat([Buffer.from("%PDF-1.4\n%garbage\n"), randomBytes(2048)]);
