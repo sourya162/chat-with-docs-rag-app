@@ -17,6 +17,15 @@ take-home for ViralLens. users upload PDFs, ask questions, get answers with cita
 - answers: google gemini free tier. only key needed is `GEMINI_API_KEY`. model name in `ANSWER_MODEL`, never hardcoded. all LLM calls go through one function, `generateAnswer()` in `backend/src/services/generation.ts`, so swapping providers is a small change.
 - retrieval is hybrid: vector search + postgres full-text (`tsvector`) merged with reciprocal rank fusion. small embedding models are weak on numbers and tables, keyword search covers that.
 - auth: email + password, bcrypt, JWT. no hosted auth, too much setup for 1 day.
+  - libs: `bcryptjs` (pure JS, no native build in docker), `jose` (zero deps, algorithm allowlist), `zod` for request bodies.
+  - token: HS256, pinned on verify (`algorithms: ["HS256"]`; alg none / HS384 / HS512 rejected). expires after 24h (`TOKEN_TTL_SECONDS` in `config.ts`, not an env var). no refresh tokens: after expiry, log in again. payload is ONLY `{sub: userId, iat, exp}`, never email or other personal data. sent as `Authorization: Bearer <jwt>`.
+  - `JWT_SECRET` is read only in `config.ts` (min 32 chars). config is injected into `createApp({ pool, auth })`; tests inject their own secret and bcrypt cost 4.
+  - bcrypt cost 12 (`BCRYPT_COST`). passwords are NFC-normalized, then must be >= 8 chars and <= 72 UTF-8 bytes (bcrypt ignores bytes past 72). register: out of range -> 400. login: 400 only for empty or > 72 bytes, anything else goes through the compare.
+  - email is trimmed + lowercased before storing. duplicate in any case -> 409.
+  - login failures: wrong password and unknown email give the identical 401 `{error: "invalid email or password"}`. the unknown-email path still runs one bcrypt compare against a dummy hash made at startup with the same cost. don't add an early return there.
+  - `requireAuth` is the boundary for every protected route. it parses `Bearer <jwt>`, verifies the token, requires sub (a uuid), iat and exp, and checks the user still exists (one PK lookup per request, so a deleted user's token is dead everywhere). every failure is the same 401 `{error: "unauthorized"}`. handlers read the id through `getUserId(req)`, which throws if a route forgot `requireAuth`.
+  - error format: every error response is `{error: string}`. 400 validation (zod, first issue, input never echoed) / bad JSON, 401 auth, 404 unknown route, 409 conflict, 500 `{error: "internal error"}`. the error handler logs only err.name + err.message. never log bodies, headers, tokens, hashes, or pg `detail`.
+  - known gaps (README risks): no rate limiting, no revocation before expiry, register's 409 reveals which emails have accounts.
 - pdfs: pdfjs-dist, because i need text positions to rebuild tables. pdf-parse flattens them.
 - run = `docker compose up`. no deployment on purpose.
 - migrations: plain `.sql` files in `backend/migrations/`, run on backend startup by `src/db/migrate.ts` (forward only, checksummed). never edit an applied migration, add a new one.
