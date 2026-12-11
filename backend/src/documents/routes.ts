@@ -6,6 +6,7 @@ import type pg from "pg";
 import { getUserId, requireAuth } from "../auth/requireAuth.js";
 import type { AuthConfig } from "../config.js";
 import { deleteDocument, getDocumentStoragePath, insertDocumentNextVersion, listDocuments } from "../db/queries.js";
+import type { IngestionScheduler } from "../ingest/queue.js";
 import { discardRemainingBody, receiveUpload } from "./receiveUpload.js";
 import { isUuid, resolveInside, storedRelPath, unlinkIfExists } from "./storage.js";
 
@@ -13,6 +14,7 @@ export interface DocumentsDeps {
   pool: pg.Pool;
   auth: AuthConfig;
   uploadsDir: string;
+  ingestion: IngestionScheduler;
 }
 
 export function createDocumentsRouter(deps: DocumentsDeps): Router {
@@ -42,19 +44,22 @@ export function createDocumentsRouter(deps: DocumentsDeps): Router {
       throw err;
     }
 
+    let doc;
     try {
-      const doc = await insertDocumentNextVersion(pool, {
+      doc = await insertDocumentNextVersion(pool, {
         id: docId,
         userId,
         filename: result.filename,
         storagePath: relPath,
         sizeBytes: result.size,
       });
-      res.status(201).json({ id: doc.id, filename: doc.filename, version: doc.version, status: doc.status });
     } catch (err) {
       await unlinkIfExists(finalPath);
       throw err;
     }
+    res.status(201).json({ id: doc.id, filename: doc.filename, version: doc.version, status: doc.status });
+    // Background: parse, chunk, embed, store, then processing -> ready | error.
+    deps.ingestion.enqueue({ documentId: doc.id, userId });
   });
 
   router.get("/", async (req, res) => {

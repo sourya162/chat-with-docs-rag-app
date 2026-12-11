@@ -2,6 +2,8 @@ import { createApp } from "./app.js";
 import { UPLOADS_DIR, loadConfig } from "./config.js";
 import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
+import { createBgeEmbedder, loadBgeTokenizer, warmBgeModel } from "./embedding/bge.js";
+import { createIngestionQueue } from "./ingest/createIngestion.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -13,7 +15,22 @@ async function main(): Promise<void> {
       `${migrations.skipped.length} already applied, 0 pending`,
   );
 
-  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR });
+  const ingestion = createIngestionQueue({
+    pool,
+    uploadsDir: UPLOADS_DIR,
+    loadModels: async () => {
+      const tokenizer = await loadBgeTokenizer();
+      return { tokenizer, embedder: createBgeEmbedder(tokenizer) };
+    },
+  });
+  // Load the model in the background so the first upload doesn't wait for the download (first run only).
+  const warmStart = Date.now();
+  warmBgeModel().then(
+    () => console.log(`[embedding] model ready in ${Date.now() - warmStart} ms`),
+    (err: unknown) => console.error(`[embedding] model failed to load: ${err instanceof Error ? err.name : "unknown"}; retried on the next upload`),
+  );
+
+  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);
   });

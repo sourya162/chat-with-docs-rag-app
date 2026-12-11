@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { verifyPassword } from "../src/auth/passwords.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
-import { TEST_AUTH, type TestApp, request, startTestApp } from "./helpers.js";
+import { TEST_AUTH, type TestApp, recordingIngestion, request, startTestApp } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
 assertIsTestDatabase(TEST_DATABASE_URL);
@@ -24,7 +24,7 @@ let app: TestApp;
 
 beforeAll(async () => {
   await runMigrations(pool);
-  app = await startTestApp({ pool, auth: TEST_AUTH, verifyPassword: verifySpy, uploadsDir: tmpdir() });
+  app = await startTestApp({ pool, auth: TEST_AUTH, verifyPassword: verifySpy, uploadsDir: tmpdir(), ingestion: recordingIngestion() });
 });
 
 beforeEach(async () => {

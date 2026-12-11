@@ -90,6 +90,8 @@ export async function insertDocumentNextVersion(
 }
 
 export interface DocumentListItem extends DocumentSummary {
+  /** One of the fixed INGEST_REASONS strings when status is 'error', else null. */
+  error: string | null;
   size: number;
   created_at: Date;
 }
@@ -97,7 +99,7 @@ export interface DocumentListItem extends DocumentSummary {
 /** The caller's documents, newest first. Never selects storage_path. */
 export async function listDocuments(db: pg.Pool, userId: string): Promise<DocumentListItem[]> {
   const { rows } = await db.query<DocumentListItem>(
-    `SELECT id, filename, version, status, size_bytes::integer AS size, created_at
+    `SELECT id, filename, version, status, error_message AS error, size_bytes::integer AS size, created_at
      FROM documents
      WHERE user_id = $1
      ORDER BY created_at DESC, version DESC`,
@@ -121,6 +123,81 @@ export async function getDocumentStoragePath(db: pg.Pool, userId: string, docume
  */
 export async function deleteDocument(db: pg.Pool, userId: string, documentId: string): Promise<boolean> {
   const result = await db.query("DELETE FROM documents WHERE id = $1 AND user_id = $2", [documentId, userId]);
+  return result.rowCount === 1;
+}
+
+// ---------- ingestion (every query filters by user_id) ----------
+
+/** The row an ingestion job works on, only while it is still 'processing'. null = deleted or already finished. */
+export async function getDocumentForIngestion(
+  db: pg.Pool,
+  userId: string,
+  documentId: string,
+): Promise<{ storagePath: string } | null> {
+  const { rows } = await db.query<{ storagePath: string }>(
+    `SELECT storage_path AS "storagePath" FROM documents
+     WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
+    [documentId, userId],
+  );
+  return rows[0] ?? null;
+}
+
+export interface ChunkRow {
+  chunkIndex: number;
+  pageNumber: number;
+  kind: "text" | "table";
+  content: string;
+  tokenCount: number;
+  embedding: number[];
+}
+
+/**
+ * One multi-row INSERT for a batch. user_id is on every row, and the composite FK
+ * (document_id, user_id) -> documents(id, user_id) means a chunk can only land on the caller's
+ * own, still-existing document: if the document was deleted mid-run this throws 23503.
+ */
+export async function insertChunks(db: pg.Pool, userId: string, documentId: string, chunks: ChunkRow[]): Promise<void> {
+  if (chunks.length === 0) return;
+  await db.query(
+    `INSERT INTO chunks (document_id, user_id, chunk_index, page_number, kind, content, token_count, embedding)
+     SELECT $1, $2, t.chunk_index, t.page_number, t.kind, t.content, t.token_count, t.embedding::vector
+     FROM unnest($3::int[], $4::int[], $5::text[], $6::text[], $7::int[], $8::text[])
+       AS t(chunk_index, page_number, kind, content, token_count, embedding)`,
+    [
+      documentId,
+      userId,
+      chunks.map((c) => c.chunkIndex),
+      chunks.map((c) => c.pageNumber),
+      chunks.map((c) => c.kind),
+      chunks.map((c) => c.content),
+      chunks.map((c) => c.tokenCount),
+      chunks.map((c) => `[${c.embedding.join(",")}]`),
+    ],
+  );
+}
+
+/** Partial chunks of a failed job. */
+export async function deleteChunksForDocument(db: pg.Pool, userId: string, documentId: string): Promise<void> {
+  await db.query("DELETE FROM chunks WHERE document_id = $1 AND user_id = $2", [documentId, userId]);
+}
+
+/** processing -> error with a fixed, user-facing reason. false if the row is gone or no longer processing. */
+export async function markDocumentError(db: pg.Pool, userId: string, documentId: string, reason: string): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE documents SET status = 'error', error_message = $3
+     WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
+    [documentId, userId, reason],
+  );
+  return result.rowCount === 1;
+}
+
+/** processing -> ready. false if the row is gone (deleted mid-run). */
+export async function markDocumentReady(db: pg.Pool, userId: string, documentId: string, pageCount: number): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE documents SET status = 'ready', page_count = $3, error_message = NULL
+     WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
+    [documentId, userId, pageCount],
+  );
   return result.rowCount === 1;
 }
 

@@ -12,6 +12,7 @@ import {
   listFiles,
   makeUploadsDir,
   multipart,
+  recordingIngestion,
   removeDir,
   request,
   startTestApp,
@@ -28,11 +29,12 @@ const SECRET_TEXT = "TOP-SECRET-FILE-CONTENTS-should-never-be-logged";
 
 let app: TestApp;
 let uploadsDir: string;
+let ingestion = recordingIngestion();
 
 beforeAll(async () => {
   await runMigrations(pool);
   uploadsDir = await makeUploadsDir();
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir });
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion });
 });
 
 beforeEach(async () => {
@@ -40,7 +42,8 @@ beforeEach(async () => {
   await removeDir(uploadsDir);
   uploadsDir = await makeUploadsDir();
   await app.close();
-  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir });
+  ingestion = recordingIngestion();
+  app = await startTestApp({ pool, auth: TEST_AUTH, uploadsDir, ingestion });
 });
 
 afterAll(async () => {
@@ -144,6 +147,8 @@ describe("POST /documents/upload", () => {
     expect(rows[0]).toEqual({ storage_path: rel, size_bytes: String(PDF.length), filename: "Quarterly Report.pdf" });
     // the original name never appears in the path
     expect(rows[0]?.storage_path).not.toContain("Quarterly");
+    // ingestion is scheduled exactly once, for this document and its owner
+    expect(ingestion.jobs).toEqual([{ documentId: body.id, userId: user.id }]);
   });
 
   it("decides by magic bytes, not extension or mimetype", async () => {
@@ -164,6 +169,7 @@ describe("POST /documents/upload", () => {
     expect(empty.body).toEqual({ error: "file is empty" });
 
     expect(await listFiles(uploadsDir)).toEqual([]);
+    expect(ingestion.jobs).toEqual([]); // rejected uploads never reach ingestion
 
     // a real PDF with a .txt name and a text mimetype is accepted: only the bytes matter
     const realPdf = await upload(user.token, { parts: [filePart(PDF, "notes.txt", "text/plain")] });
@@ -327,10 +333,11 @@ describe("GET /documents", () => {
       filename: "first.pdf",
       version: 2,
       status: "processing",
+      error: null,
       size: PDF.length,
       created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
     });
-    for (const d of docs) expect(Object.keys(d).sort()).toEqual(["created_at", "filename", "id", "size", "status", "version"]);
+    for (const d of docs) expect(Object.keys(d).sort()).toEqual(["created_at", "error", "filename", "id", "size", "status", "version"]);
     expect(docs[1]?.size).toBe(100);
 
     // user A never sees B's document, and B sees only their own
