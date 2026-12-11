@@ -1,10 +1,12 @@
 // Positioned text -> lines -> cells -> blocks (prose paragraphs and tables), for ONE page.
 //
-// Tables: consecutive lines with >= 2 cells whose cells line up in shared columns. Columns are the
-// x-ranges left after projecting every cell onto the x-axis and merging overlaps (the empty
-// "gutters" between them separate columns), so left-, right- and centre-aligned cells all work.
-// A run is only a table if most cells are short (<= 4 words or numeric): two-column prose has
-// aligned columns too, but its cells are long line fragments.
+// Tables: a run of consecutive lines with >= 2 cells (a one-cell line between two such lines joins it,
+// e.g. a section label). The run's column anchors are the x-ranges of its most common row shape,
+// merged where they overlap (the empty "gutters" between them separate columns), so left-, right- and
+// centre-aligned cells all work. A line with a cell straddling a gutter, or lying outside the table,
+// doesn't align: it ends the table and stays prose (footers, notes). A table needs >= 3 multi-cell
+// rows, and most cells short (<= 4 words or numeric): two-column prose has aligned columns too, but its
+// cells are long line fragments.
 //
 // Page furniture is removed first: "Page N of M" anywhere, and running headers/footers (a text-only line
 // near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
@@ -53,6 +55,8 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
     pendingText = [];
   };
 
+  const cellsAt = (k: number): number => lines[k]?.cells.length ?? 0;
+  const inRun = (k: number): boolean => cellsAt(k) >= 2 || (cellsAt(k) === 1 && cellsAt(k - 1) >= 2 && cellsAt(k + 1) >= 2);
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -62,14 +66,17 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
       continue;
     }
     let j = i;
-    while (j < lines.length && (lines[j]?.cells.length ?? 0) >= 2) j++;
-    const run = lines.slice(i, j);
-    const table = asTable(run);
-    if (table) {
-      flushText();
-      blocks.push(table);
-    } else {
-      pendingText.push(...readColumnByColumn(run));
+    while (j < lines.length && inRun(j)) j++;
+    for (const piece of splitRun(lines.slice(i, j))) {
+      const table = piece.bands ? asTable(piece.lines, piece.bands) : null;
+      if (table) {
+        flushText();
+        blocks.push(table);
+      } else if (piece.bands) {
+        pendingText.push(...readColumnByColumn(piece.lines));
+      } else {
+        pendingText.push(...piece.lines);
+      }
     }
     i = j;
   }
@@ -222,26 +229,118 @@ function columnIndex(cols: Column[], cell: Cell): number {
   return found; // every cell built the columns, so it lies inside cols[found]
 }
 
-function placeInColumns(cols: Column[], line: Line): string[] {
-  const row = cols.map(() => "");
+const ALIGN_TOLERANCE = 2; // pt of overlap that doesn't count (glyph boxes are approximate)
+
+interface Placement {
+  band: number;
+  /** overlaps 2+ bands, or sits outside the table entirely */
+  misaligned: boolean;
+}
+
+/** The band a cell overlaps most (nearest if it sits in a gutter). Binary search, then O(bands touched). */
+function locate(bands: Column[], cell: Cell): Placement {
+  let lo = 0;
+  let hi = bands.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((bands[mid]?.right ?? 0) < cell.x) lo = mid + 1;
+    else hi = mid;
+  }
+  // lo = first band ending at or after the cell's left edge
+  let best = -1;
+  let bestOverlap = 0;
+  let overlapping = 0;
+  for (let k = lo; k < bands.length; k++) {
+    const b = bands[k];
+    if (!b || b.left > cell.right) break;
+    const overlap = Math.min(b.right, cell.right) - Math.max(b.left, cell.x);
+    if (overlap > ALIGN_TOLERANCE) overlapping++;
+    if (overlap > bestOverlap) {
+      best = k;
+      bestOverlap = overlap;
+    }
+    if (overlapping >= 2) return { band: best, misaligned: true };
+  }
+  if (best >= 0) return { band: best, misaligned: false };
+  const first = bands[0];
+  const last = bands[bands.length - 1];
+  if (!first || !last || cell.right < first.left || cell.x > last.right) return { band: 0, misaligned: true };
+  // in a gutter: the nearer neighbour
+  const before = bands[lo - 1];
+  const after = bands[lo];
+  const dBefore = before ? cell.x - before.right : Number.POSITIVE_INFINITY;
+  const dAfter = after ? after.left - cell.right : Number.POSITIVE_INFINITY;
+  return { band: dBefore <= dAfter ? lo - 1 : lo, misaligned: false };
+}
+
+function isAligned(bands: Column[], line: Line): boolean {
+  return line.cells.every((c) => !locate(bands, c).misaligned);
+}
+
+function placeInColumns(bands: Column[], line: Line): string[] {
+  const row = bands.map(() => "");
   for (const cell of line.cells) {
-    const i = columnIndex(cols, cell);
+    const i = locate(bands, cell).band;
     row[i] = row[i] ? `${row[i]} ${cell.text}` : cell.text;
   }
   return row;
+}
+
+/** Column anchors: the bands of the run's most common row shape (on a tie, the wider shape). */
+function anchorsOf(run: Line[]): Column[] {
+  const counts = new Map<number, number>();
+  for (const l of run) if (l.cells.length >= 2) counts.set(l.cells.length, (counts.get(l.cells.length) ?? 0) + 1);
+  let modal = 0;
+  let modalLines = 0;
+  for (const [n, c] of counts) if (c > modalLines || (c === modalLines && n > modal)) [modal, modalLines] = [n, c];
+  return columnsOf(run.filter((l) => l.cells.length === modal));
+}
+
+interface RunPiece {
+  lines: Line[];
+  /** set for a table candidate; absent for lines that are prose for sure */
+  bands?: Column[];
+}
+
+/** Cut a run at every line that doesn't align with its anchors; those lines are prose. */
+function splitRun(run: Line[]): RunPiece[] {
+  if (run.length < MIN_TABLE_ROWS) return [{ lines: run, bands: columnsOf(run) }];
+  const bands = anchorsOf(run);
+  // Real tables have a handful of columns; thousands means scattered text (and rows of that width cost lines x columns).
+  if (bands.length < 2 || bands.length > MAX_TABLE_COLUMNS) return [{ lines: run, bands: columnsOf(run) }];
+  const pieces: RunPiece[] = [];
+  let segment: Line[] = [];
+  const flush = (): void => {
+    // a one-cell line only belongs to a table between table rows
+    let a = 0;
+    let b = segment.length;
+    while (a < b && (segment[a]?.cells.length ?? 0) < 2) a++;
+    while (b > a && (segment[b - 1]?.cells.length ?? 0) < 2) b--;
+    if (a > 0) pieces.push({ lines: segment.slice(0, a) });
+    if (b > a) pieces.push({ lines: segment.slice(a, b), bands });
+    if (b < segment.length) pieces.push({ lines: segment.slice(b) });
+    segment = [];
+  };
+  for (const line of run) {
+    if (isAligned(bands, line)) {
+      segment.push(line);
+    } else {
+      flush();
+      pieces.push({ lines: [line] });
+    }
+  }
+  flush();
+  return pieces;
 }
 
 function isShortCell(text: string): boolean {
   return NUMERIC_CELL.test(text) || text.split(/\s+/).length <= SHORT_CELL_MAX_WORDS;
 }
 
-function asTable(run: Line[]): Block | null {
-  if (run.length < MIN_TABLE_ROWS) return null;
-  const cols = columnsOf(run);
-  // Real tables have a handful of columns; thousands means scattered text (and rows of that width cost lines x columns).
-  if (cols.length < 2 || cols.length > MAX_TABLE_COLUMNS) return null;
-  const rows = run.map((line) => placeInColumns(cols, line));
-  if (rows.some((r) => r.filter((c) => c !== "").length < 2)) return null;
+function asTable(lines: Line[], bands: Column[]): Block | null {
+  if (bands.length < 2 || bands.length > MAX_TABLE_COLUMNS) return null;
+  const rows = lines.map((line) => placeInColumns(bands, line));
+  if (rows.filter((r) => r.filter((c) => c !== "").length >= 2).length < MIN_TABLE_ROWS) return null;
   const cells = rows.flat().filter((c) => c !== "");
   const short = cells.filter(isShortCell).length;
   if (short / cells.length < MIN_SHORT_CELL_RATIO) return null;

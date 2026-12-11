@@ -252,3 +252,64 @@ export function totalRowsPdf(): Promise<Buffer> {
     { margin: 0 },
   );
 }
+
+// ---------- table edges ----------
+/** Right-aligned number columns (width 60) after a left-aligned label column. */
+function drawRow(doc: Doc, row: string[], xs: number[], y: number): void {
+  row.forEach((cell, c) => {
+    if (cell === "") return;
+    if (c === 0) line(doc, cell, xs[0] ?? 0, y);
+    else line(doc, cell, xs[c] ?? 0, y, 10, { width: 60, align: "right" });
+  });
+}
+
+export const NOTE_HEADER = ["Depot", "Trucks", "Routes", "Drivers"];
+export const NOTE_ROWS = [
+  ["Harbour", "12", "30", "41"],
+  ["Airport", "8", "19", "22"],
+  ["Ring road", "15", "44", "52"],
+  ["Old town", "4", "9", "11"],
+];
+export const NOTE_LINE = "Prepared by the fleet office for internal planning only";
+
+/**
+ * Mid-page (not furniture): a table, then at the same row pitch a 2-cell line whose long left cell
+ * straddles the first gutter ("Prepared by ..." ... "Draft").
+ */
+export function tableNoteRowPdf(): Promise<Buffer> {
+  const xs = [72, 200, 280, 360];
+  return render((doc) => {
+    line(doc, "Fleet overview. MARKER-PROSE-1 The figures below are a snapshot.", 72, 72);
+    [NOTE_HEADER, ...NOTE_ROWS].forEach((row, r) => drawRow(doc, row, xs, 120 + r * 14));
+    line(doc, NOTE_LINE, 72, 120 + 5 * 14);
+    line(doc, "Draft", 360, 120 + 5 * 14, 10, { width: 60, align: "right" });
+    line(doc, "More text follows after the table. MARKER-PROSE-2", 72, 260);
+  });
+}
+
+export const SECTION_CAPTION = "Funding position summary";
+export const SECTION_HEADER = ["Measure", "This year", "Last year", "Change"];
+export const SECTION_BODY = [
+  ["Balances (EUR m)", "", "", ""],
+  ["Customer deposits held", "1,204.5", "1,150.0", "+4.7%"],
+  ["Wholesale borrowing", "310.2", "335.9", "-7.6%"],
+  ["Equity and reserves", "512.8", "498.1", "+3.0%"],
+  ["Ratios (%)", "", "", ""],
+  ["Liquidity buffer", "38.4%", "36.9%", "+1.5%"],
+  ["Leverage", "6.1%", "5.8%", "+0.3%"],
+  ["Stable funding", "121.0%", "118.2%", "+2.8%"],
+];
+
+/**
+ * A heading, a header line, then numeric rows grouped under one-cell section labels ("Balances",
+ * "Ratios"), then a note paragraph.
+ */
+export function sectionRowsPdf(): Promise<Buffer> {
+  const xs = [72, 260, 340, 420];
+  return render((doc) => {
+    line(doc, "The bank's funding mix shifted over the year, as described in this long introductory paragraph. MARKER-PROSE-1", 72, 72, 9);
+    line(doc, SECTION_CAPTION, 72, 110, 11);
+    [SECTION_HEADER, ...SECTION_BODY].forEach((row, r) => drawRow(doc, row, xs, 128 + r * 14));
+    line(doc, "Note: ratios follow the internal methodology and are unaudited for this period. MARKER-PROSE-2", 72, 270, 9);
+  });
+}

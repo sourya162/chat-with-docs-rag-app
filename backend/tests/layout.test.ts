@@ -7,8 +7,13 @@ import { type Block, edgeLineKeys, itemsToBlocks, repeatedKeys } from "../src/in
 import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.js";
 import {
   BIG_TABLE_HEADER,
+  NOTE_HEADER,
+  NOTE_LINE,
+  NOTE_ROWS,
   RUNNING_FOOTER,
   RUNNING_HEADER,
+  SECTION_BODY,
+  SECTION_HEADER,
   TABLE_HEADER,
   TOTALS_FOOTER,
   TABLE_ROWS,
@@ -23,6 +28,8 @@ import {
   runningFooterRows,
   scannedPdf,
   scatteredCharsPdf,
+  sectionRowsPdf,
+  tableNoteRowPdf,
   tablePdf,
   totalRow,
   totalRowsPdf,
@@ -77,6 +84,26 @@ describe("table reconstruction", () => {
     const order = ["LEFTSTART", "LEFTEND", "RIGHTSTART", "RIGHTEND"].map((m) => all.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
+describe("table edges", () => {
+  it("a line that doesn't align with the columns (a cell straddling a gutter) ends the table and stays prose", async () => {
+    const [page] = await pagesOf(await tableNoteRowPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(NOTE_HEADER);
+    expect(found[0]?.rows).toEqual(NOTE_ROWS);
+    expect(text(page ?? [])).toMatch(new RegExp(`MARKER-PROSE-1[\\s\\S]*${NOTE_LINE}[\\s\\S]*MARKER-PROSE-2`));
+  });
+
+  it("one-cell section labels between table rows stay in the table as section rows, so the header line above stays attached", async () => {
+    const [page] = await pagesOf(await sectionRowsPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(SECTION_HEADER);
+    expect(found[0]?.rows).toEqual(SECTION_BODY);
+    expect(text(page ?? [])).toMatch(/MARKER-PROSE-1[\s\S]*MARKER-PROSE-2/);
   });
 });
 
