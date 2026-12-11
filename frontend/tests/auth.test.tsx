@@ -55,6 +55,14 @@ describe("AuthProvider login", () => {
     expect(getToken()).toBeNull();
   });
 
+  it("clears the token when the post-login check returns 401", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { token: "valid.jwt" })).mockResolvedValueOnce(json(401, { error: "unauthorized" }));
+    await renderAndLogin();
+    await screen.findByText(/^failed: /);
+    expect(getToken()).toBeNull();
+    expect(screen.getByText("anonymous")).toBeTruthy();
+  });
+
   it("keeps the token and logs in when the check succeeds", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { token: "valid.jwt" })).mockResolvedValueOnce(json(200, { id: "u", email: "a@b.co" }));
     await renderAndLogin();
