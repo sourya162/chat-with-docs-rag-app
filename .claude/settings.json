@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": ["Read(./.env)", "Read(./.env.local)", "Read(./backend/.env)", "Read(./frontend/.env.local)"]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f backend/package.json ]; then (cd backend && npm test --if-present 1>&2) || exit 2; fi"
+          }
+        ]
+      }
+    ]
+  }
+}
