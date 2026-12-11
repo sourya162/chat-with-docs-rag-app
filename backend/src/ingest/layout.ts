@@ -310,8 +310,12 @@ interface RunPiece {
   bands?: Column[];
 }
 
-/** Cut a run at every line that doesn't align with its anchors; those lines are prose. */
-function splitRun(run: Line[]): RunPiece[] {
+/**
+ * Cut a run at every line that doesn't align with its anchors; those lines are prose. A run can hold
+ * two tables joined by a one-cell heading, so each piece cut out of it is split once more with its own
+ * anchors (depth 1: at most 2 passes over the run).
+ */
+function splitRun(run: Line[], depth = 0): RunPiece[] {
   if (run.length < MIN_TABLE_ROWS) return [{ lines: run, bands: columnsOf(run) }];
   const bands = anchorsOf(run);
   // Real tables have a handful of columns; thousands means scattered text (and rows of that width cost lines x columns).
@@ -338,7 +342,8 @@ function splitRun(run: Line[]): RunPiece[] {
     }
   }
   flush();
-  return pieces;
+  if (depth > 0) return pieces;
+  return pieces.flatMap((p) => (p.bands && p.lines.length < run.length ? splitRun(p.lines, depth + 1) : [p]));
 }
 
 function isShortCell(text: string): boolean {
@@ -395,10 +400,15 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
   return { block, claimedAbove };
 }
 
-/** The nearest line directly above the table, if short enough to be a title. It stays in the prose too. */
+/**
+ * The nearest line directly above the table, if it is a short line of its own (not the last line of a
+ * paragraph: the line above it is a paragraph break away). It stays in the prose too.
+ */
 function captionAbove(above: readonly Line[], index: number, top: Line | undefined, pitch: number): string | undefined {
   const line = above[index];
   if (!line || !top || !isDirectlyAbove(line, top, pitch)) return undefined;
+  const prev = above[index - 1];
+  if (prev && !isParagraphBreak(prev, line)) return undefined;
   const text = line.cells.map((c) => c.text).join(" ");
   return text.length <= MAX_CAPTION_CHARS ? text : undefined;
 }
@@ -440,14 +450,19 @@ function readColumnByColumn(run: Line[]): Line[] {
 
 // ---------- prose ----------
 
+/** The same test toParagraphs uses: a vertical gap over 1.6 line heights, or a jump up (next column). */
+function isParagraphBreak(prev: Line, line: Line): boolean {
+  const gap = prev.y - line.y;
+  return gap > 1.6 * Math.max(prev.size, line.size) || gap < 0;
+}
+
 function toParagraphs(lines: Line[]): Block[] {
   const paragraphs: string[] = [];
   let current = "";
   let prev: Line | null = null;
   for (const line of lines) {
     const text = line.cells.map((c) => c.text).join(" ");
-    const gap = prev ? prev.y - line.y : 0;
-    const newParagraph = prev !== null && (gap > 1.6 * Math.max(prev.size, line.size) || gap < 0); // gap < 0: next column
+    const newParagraph = prev !== null && isParagraphBreak(prev, line);
     if (newParagraph && current) {
       paragraphs.push(current);
       current = "";

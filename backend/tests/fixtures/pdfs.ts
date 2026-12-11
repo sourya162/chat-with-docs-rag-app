@@ -385,3 +385,40 @@ export function textTablePdf(): Promise<Buffer> {
     TEXT_TABLE.forEach((row, r) => row.forEach((cell, c) => line(doc, cell, [72, 240, 320][c] ?? 0, 120 + r * 14)));
   });
 }
+
+// ---------- neighbours ----------
+export const FIRST_HEADER = ["Store", "Visits", "Orders", "Returns"];
+export const FIRST_ROWS = [
+  ["Lakeside", "1,020", "310", "12"],
+  ["Hilltop", "870", "250", "9"],
+];
+export const SECOND_CAPTION = "Staffing by store and by shift, all sites, for the same trading week";
+export const SECOND_HEADER = ["Store", "Day shift", "Night shift"];
+export const SECOND_ROWS = [
+  ["Lakeside", "14", "6"],
+  ["Hilltop", "11", "5"],
+  ["Riverside", "9", "4"],
+];
+/**
+ * Two tables with different column positions, separated only by a one-cell heading (so the heading sits
+ * between two multi-cell lines). Each table must keep its own columns.
+ */
+export function twoTablesPdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "Weekly store report. MARKER-PROSE-1", 72, 60);
+    [FIRST_HEADER, ...FIRST_ROWS].forEach((row, r) => drawRow(doc, row, [72, 200, 280, 360], 100 + r * 14));
+    line(doc, SECOND_CAPTION, 72, 100 + 3 * 14 + 4, 12);
+    [SECOND_HEADER, ...SECOND_ROWS].forEach((row, r) => drawRow(doc, row, [72, 300, 420], 166 + r * 14));
+  });
+}
+
+export const PARAGRAPH_TAIL = "with the totals shown below.";
+/** A paragraph whose short last line sits directly above a table: a line of prose, not a caption. */
+export function paragraphAboveTablePdf(): Promise<Buffer> {
+  return render((doc) => {
+    line(doc, "The warehouse counted every pallet at the end of the month and compared", 72, 72, 10);
+    line(doc, "the result against the ledger, store by store and product by product,", 72, 85, 10);
+    line(doc, PARAGRAPH_TAIL, 72, 98, 10);
+    [YEAR_HEADER, ...YEAR_ROWS].forEach((row, r) => drawRow(doc, row, HEADER_XS, 118 + r * 14));
+  });
+}

@@ -7,12 +7,18 @@ import { type Block, edgeLineKeys, itemsToBlocks, repeatedKeys } from "../src/in
 import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.js";
 import {
   BIG_TABLE_HEADER,
+  FIRST_HEADER,
+  FIRST_ROWS,
   NOTE_HEADER,
   NUMERIC_FIRST_ROWS,
   NOTE_LINE,
   NOTE_ROWS,
   RUNNING_FOOTER,
+  PARAGRAPH_TAIL,
   RUNNING_HEADER,
+  SECOND_CAPTION,
+  SECOND_HEADER,
+  SECOND_ROWS,
   SECTION_CAPTION,
   SECTION_BODY,
   SECTION_HEADER,
@@ -31,6 +37,7 @@ import {
   manyPagesPdf,
   multiPagePdf,
   numericFirstPdf,
+  paragraphAboveTablePdf,
   pageOfOnePdf,
   runningFooterPdf,
   runningFooterRows,
@@ -43,6 +50,7 @@ import {
   totalRow,
   totalRowsPdf,
   twoColumnPdf,
+  twoTablesPdf,
   wrappedHeaderPdf,
   yearHeaderPdf,
 } from "./fixtures/pdfs.js";
@@ -164,6 +172,24 @@ describe("table edges", () => {
     // a line a blank line above is no caption
     const [plain] = await pagesOf(await tablePdf());
     expect(tables(plain ?? [])[0]?.caption).toBeUndefined();
+  });
+
+  it("the last line of a paragraph directly above a table is prose, not a caption", async () => {
+    const [page] = await pagesOf(await paragraphAboveTablePdf());
+    expect(tables(page ?? [])).toHaveLength(1);
+    expect(tables(page ?? [])[0]?.caption).toBeUndefined();
+    expect(text(page ?? [])).toContain(PARAGRAPH_TAIL);
+  });
+
+  it("two tables joined only by a one-cell heading each keep their own columns; the heading captions the second", async () => {
+    const [page] = await pagesOf(await twoTablesPdf());
+    const found = tables(page ?? []);
+    expect(found).toHaveLength(2);
+    expect(found[0]?.header).toEqual(FIRST_HEADER);
+    expect(found[0]?.rows).toEqual(FIRST_ROWS);
+    expect(found[1]?.header).toEqual(SECOND_HEADER);
+    expect(found[1]?.rows).toEqual(SECOND_ROWS);
+    expect(found[1]?.caption).toBe(SECOND_CAPTION);
   });
 });
 
