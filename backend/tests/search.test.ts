@@ -1,8 +1,8 @@
 // Retrieval: searchChunks (vector + keyword, RRF) against ragapp_test, then the debug GET /search route.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { EMBEDDING_DIMS, SEARCH_CANDIDATES, SEARCH_TOP_K } from "../src/config.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { EMBEDDING_DIMS, MAX_QUERY_CHARS, SEARCH_CANDIDATES, SEARCH_TOP_K } from "../src/config.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createPool } from "../src/db/pool.js";
 import {
@@ -17,7 +17,8 @@ import {
 } from "../src/db/queries.js";
 import { INGEST_REASONS } from "../src/ingest/errors.js";
 import type { SearchResult } from "../src/retrieval/rrf.js";
-import { fakeVector } from "./fakeEmbedder.js";
+import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
+import { TEST_AUTH, type TestApp, recordingIngestion, request, startTestApp } from "./helpers.js";
 import { TEST_DATABASE_URL, assertIsTestDatabase } from "./testDb.js";
 
 assertIsTestDatabase(TEST_DATABASE_URL);
@@ -336,5 +337,124 @@ describe("searchChunks: results and arguments", () => {
     for (const k of [0, SEARCH_CANDIDATES + 1, 2.5]) {
       await expect(searchChunks(pool, u, "x", fakeVector("x"), k)).rejects.toThrow(/k must be/);
     }
+  });
+});
+
+// ---------- GET /search (debug endpoint) ----------
+
+describe("GET /search", () => {
+  let app: TestApp;
+  let embedder = createFakeEmbedder();
+  let modelFails = false;
+  const consoleSpies = (["log", "error", "warn", "info", "debug"] as const).map((m) => vi.spyOn(console, m));
+
+  beforeEach(async () => {
+    embedder = createFakeEmbedder();
+    modelFails = false;
+    for (const spy of consoleSpies) spy.mockClear();
+    app = await startTestApp({
+      pool,
+      auth: TEST_AUTH,
+      uploadsDir: "/nonexistent-uploads-dir",
+      ingestion: recordingIngestion(),
+      search: {
+        loadEmbedder: async () => {
+          if (modelFails) throw new Error("model download failed at /secret/cache/path");
+          return embedder;
+        },
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  afterAll(() => {
+    for (const spy of consoleSpies) spy.mockRestore();
+  });
+
+  let httpUser = 0;
+  async function login(): Promise<{ id: string; token: string }> {
+    const email = `h${++httpUser}@search.test`;
+    const password = "password-123";
+    const reg = await request(`${app.url}/auth/register`, { json: { email, password } });
+    const res = await request(`${app.url}/auth/login`, { json: { email, password } });
+    return { id: (reg.body as { id: string }).id, token: (res.body as { token: string }).token };
+  }
+
+  const get = (q: string | null, token?: string, extra = "") =>
+    request(`${app.url}/search${q === null ? "" : `?q=${encodeURIComponent(q)}`}${extra}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+
+  function loggedText(): string {
+    return consoleSpies.flatMap((s) => s.mock.calls.flat()).map(String).join("\n");
+  }
+
+  it("returns the caller's chunks with scores; embeds the query via embedQuery; logs neither query nor content", async () => {
+    const user = await login();
+    const SECRET = "CONFIDENTIAL-chunk-text-never-logged";
+    await seedDoc(user.id, "doc.pdf", [{ content: `${SECRET} northern revenue` }]);
+    const QUESTION = "PRIVATE-question northern revenue";
+    const res = await get(QUESTION, user.token);
+    expect(res.status).toBe(200);
+    const { results } = res.body as { results: SearchResult[] };
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ filename: "doc.pdf", page: 1, kind: "text", content: `${SECRET} northern revenue`, keywordRank: 1, vectorRank: 1 });
+    expect(embedder.queries).toEqual([QUESTION]);
+    expect(embedder.calls).toBe(0); // documents path (embed) not used for queries
+    const logs = loggedText();
+    expect(logs).not.toContain("PRIVATE-question");
+    expect(logs).not.toContain(SECRET);
+  });
+
+  it("never returns another user's chunks over HTTP", async () => {
+    const a = await login();
+    const b = await login();
+    await seedDoc(b.id, "b.pdf", [{ content: "b private payroll table" }]);
+    const res = await get("b private payroll table", a.token);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ results: [] });
+  });
+
+  it(`${MAX_QUERY_CHARS} characters is fine, ${MAX_QUERY_CHARS + 1} is 400 (code points, input not echoed)`, async () => {
+    const { token } = await login();
+    expect((await get("é".repeat(MAX_QUERY_CHARS), token)).status).toBe(200);
+    expect((await get("😀".repeat(MAX_QUERY_CHARS), token)).status).toBe(200); // 1000 UTF-16 units, 500 code points
+    const tooLong = await get("x".repeat(MAX_QUERY_CHARS) + "Z", token);
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body).toEqual({ error: `q must be at most ${MAX_QUERY_CHARS} characters` });
+    expect(embedder.queries).toHaveLength(2);
+  });
+
+  it("missing, empty, whitespace-only or repeated q is 400; stop words and punctuation are 200", async () => {
+    const { token } = await login();
+    for (const res of [await get(null, token), await get("", token), await get("   ", token), await get("a", token, "&q=b")]) {
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: "q is required" });
+    }
+    for (const q of ["the of and", "?!?", "'; DROP TABLE chunks; --"]) {
+      const res = await get(q, token);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ results: [] });
+    }
+  });
+
+  it("no token (or a bad one) is 401 and nothing is embedded", async () => {
+    for (const res of [await get("revenue"), await get("revenue", "not.a.jwt")]) {
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "unauthorized" });
+    }
+    expect(embedder.queries).toEqual([]);
+  });
+
+  it("model that can't load -> 503 with a fixed message; the log has the error name only", async () => {
+    const { token } = await login();
+    modelFails = true;
+    const res = await get("revenue", token);
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: "search is temporarily unavailable" });
+    expect(loggedText()).not.toContain("/secret/cache/path");
   });
 });

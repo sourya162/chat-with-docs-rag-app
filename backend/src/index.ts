@@ -4,6 +4,7 @@ import { runMigrations } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { recoverInterruptedDocuments } from "./db/queries.js";
 import { createBgeEmbedder, loadBgeTokenizer, warmBgeModel } from "./embedding/bge.js";
+import type { Embedder, Tokenizer } from "./embedding/types.js";
 import { createIngestionQueue } from "./ingest/createIngestion.js";
 import { INGEST_REASONS } from "./ingest/errors.js";
 
@@ -21,14 +22,12 @@ async function main(): Promise<void> {
   const recovered = await recoverInterruptedDocuments(pool, INGEST_REASONS.interrupted);
   console.log(`[ingest] restart recovery: ${recovered} interrupted document(s) marked error`);
 
-  const ingestion = createIngestionQueue({
-    pool,
-    uploadsDir: UPLOADS_DIR,
-    loadModels: async () => {
-      const tokenizer = await loadBgeTokenizer();
-      return { tokenizer, embedder: createBgeEmbedder(tokenizer) };
-    },
-  });
+  // One tokenizer + embedder for ingestion and search. Loaders are memoized in bge.ts and retry after a failure.
+  const loadModels = async (): Promise<{ tokenizer: Tokenizer; embedder: Embedder }> => {
+    const tokenizer = await loadBgeTokenizer();
+    return { tokenizer, embedder: createBgeEmbedder(tokenizer) };
+  };
+  const ingestion = createIngestionQueue({ pool, uploadsDir: UPLOADS_DIR, loadModels });
   // Load the model in the background so the first upload doesn't wait for the download (first run only).
   const warmStart = Date.now();
   warmBgeModel().then(
@@ -36,7 +35,8 @@ async function main(): Promise<void> {
     (err: unknown) => console.error(`[embedding] model failed to load: ${err instanceof Error ? err.name : "unknown"}; retried on the next upload`),
   );
 
-  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion });
+  const search = { loadEmbedder: async () => (await loadModels()).embedder };
+  const app = createApp({ pool, auth: config.auth, uploadsDir: UPLOADS_DIR, ingestion, search });
   const server = app.listen(config.port, () => {
     console.log(`[server] listening on :${config.port}`);
   });

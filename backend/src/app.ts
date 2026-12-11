@@ -3,8 +3,9 @@ import { type AuthDeps, createAuthRouter } from "./auth/routes.js";
 import { pingDb } from "./db/queries.js";
 import { type DocumentsDeps, createDocumentsRouter } from "./documents/routes.js";
 import { errorHandler, notFound } from "./http/errors.js";
+import { type SearchDeps, createSearchRouter } from "./search/routes.js";
 
-export type AppDeps = AuthDeps & DocumentsDeps;
+export type AppDeps = AuthDeps & DocumentsDeps & SearchDeps;
 
 // pg connection failures are AggregateErrors with an empty message; fall back to the code.
 function describeError(err: unknown): string {
@@ -35,6 +36,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use("/auth", createAuthRouter(deps));
   app.use("/documents", createDocumentsRouter(deps));
+  app.use("/search", createSearchRouter(deps)); // DEBUG: scores for tuning; step 6 reuses searchChunks
 
   app.use(notFound);
   app.use(errorHandler);
