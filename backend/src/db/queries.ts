@@ -106,6 +106,24 @@ export async function listDocuments(db: pg.Pool, userId: string): Promise<Docume
   return rows;
 }
 
+/** storage_path for one of the caller's documents, or null (unknown id and another user's id look the same). */
+export async function getDocumentStoragePath(db: pg.Pool, userId: string, documentId: string): Promise<string | null> {
+  const { rows } = await db.query<{ storage_path: string }>(
+    "SELECT storage_path FROM documents WHERE id = $1 AND user_id = $2",
+    [documentId, userId],
+  );
+  return rows[0]?.storage_path ?? null;
+}
+
+/**
+ * Hard delete. Cascades remove chunks (and their embeddings) and citations; the
+ * delete_chat_citing_document trigger removes the Q&A that cited it. Returns false if nothing was deleted.
+ */
+export async function deleteDocument(db: pg.Pool, userId: string, documentId: string): Promise<boolean> {
+  const result = await db.query("DELETE FROM documents WHERE id = $1 AND user_id = $2", [documentId, userId]);
+  return result.rowCount === 1;
+}
+
 /** Case-insensitive lookup (uses the users_email_lower_key index). Includes the hash: never return it to a client. */
 export async function getUserByEmail(db: pg.Pool, email: string): Promise<UserWithHash | null> {
   const { rows } = await db.query<UserWithHash>(

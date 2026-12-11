@@ -1,5 +1,5 @@
 // Documents against ragapp_test over real HTTP, with a throwaway uploads dir.
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runMigrations } from "../src/db/migrate.js";
@@ -348,6 +348,138 @@ describe("GET /documents", () => {
   it("is empty for a new user", async () => {
     const user = await createUser();
     expect((await list(user.token)).body).toEqual({ documents: [] });
+  });
+});
+
+function del(token: string | null, id: string) {
+  return request(`${app.url}/documents/${id}`, {
+    method: "DELETE",
+    ...(token === null ? {} : { headers: { authorization: `Bearer ${token}` } }),
+  });
+}
+
+async function uploadOne(token: string, filename = "doc.pdf"): Promise<string> {
+  const res = await upload(token, { parts: [filePart(PDF, filename)] });
+  expect(res.status).toBe(201);
+  return (res.body as { id: string }).id;
+}
+
+const count = async (sql: string, params: unknown[]): Promise<number> =>
+  Number((await pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${sql}`, params)).rows[0]?.n);
+
+describe("DELETE /documents/:id", () => {
+  it("without a token -> 401, nothing removed", async () => {
+    const user = await createUser();
+    const id = await uploadOne(user.token);
+    const res = await del(null, id);
+    expect(res.status).toBe(401);
+    expect(await listFiles(uploadsDir)).toHaveLength(1);
+  });
+
+  it("removes the file from disk and the row -> 204; a second delete -> 404", async () => {
+    const user = await createUser();
+    const id = await uploadOne(user.token);
+    expect(await listFiles(uploadsDir)).toEqual([`${user.id}/${id}.pdf`]);
+
+    const res = await del(user.token, id);
+    expect(res.status).toBe(204);
+    expect(res.text).toBe("");
+    expect(await listFiles(uploadsDir)).toEqual([]);
+    expect(await count("documents WHERE id = $1", [id])).toBe(0);
+    expect((await list(user.token)).body).toEqual({ documents: [] });
+
+    const again = await del(user.token, id);
+    expect(again.status).toBe(404);
+    expect(again.body).toEqual({ error: "document not found" });
+  });
+
+  it("also removes chunks and the chat Q&A that cited it; unrelated messages survive", async () => {
+    const user = await createUser();
+    const id = await uploadOne(user.token, "cited.pdf");
+    const keep = await uploadOne(user.token, "keep.pdf");
+    const embedding = `[${Array.from({ length: 384 }, () => "0.1").join(",")}]`;
+    for (const docId of [id, keep]) {
+      await pool.query(
+        `INSERT INTO chunks (document_id, user_id, chunk_index, page_number, kind, content, token_count, embedding)
+         VALUES ($1, $2, 0, 1, 'text', 'Revenue grew 12%', 4, $3)`,
+        [docId, user.id, embedding],
+      );
+    }
+    const q = await pool.query<{ id: string }>(
+      "INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', 'q?') RETURNING id", [user.id],
+    );
+    const qId = q.rows[0]?.id;
+    const a = await pool.query<{ id: string }>(
+      "INSERT INTO chat_messages (user_id, role, content, question_id) VALUES ($1, 'assistant', 'a', $2) RETURNING id",
+      [user.id, qId],
+    );
+    await pool.query(
+      "INSERT INTO message_citations (message_id, document_id, user_id, page_number, quote) VALUES ($1, $2, $3, 1, 'x')",
+      [a.rows[0]?.id, id, user.id],
+    );
+    const unrelated = await pool.query<{ id: string }>(
+      "INSERT INTO chat_messages (user_id, role, content) VALUES ($1, 'user', 'other') RETURNING id", [user.id],
+    );
+
+    expect((await del(user.token, id)).status).toBe(204);
+    expect(await count("chunks WHERE document_id = $1 AND user_id = $2", [id, user.id])).toBe(0);
+    expect(await count("chat_messages WHERE id = ANY($1) AND user_id = $2", [[qId, a.rows[0]?.id], user.id])).toBe(0);
+    expect(await count("message_citations WHERE document_id = $1 AND user_id = $2", [id, user.id])).toBe(0);
+    expect(await count("chat_messages WHERE id = $1 AND user_id = $2", [unrelated.rows[0]?.id, user.id])).toBe(1);
+    expect(await count("chunks WHERE document_id = $1 AND user_id = $2", [keep, user.id])).toBe(1);
+    expect(await listFiles(uploadsDir)).toEqual([`${user.id}/${keep}.pdf`]);
+  });
+
+  it("another user's document -> 404, and B's file and row stay", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    const bId = await uploadOne(b.token, "b-private.pdf");
+
+    const res = await del(a.token, bId);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "document not found" });
+    expect(await listFiles(uploadsDir)).toEqual([`${b.id}/${bId}.pdf`]);
+    expect(await count("documents WHERE id = $1 AND user_id = $2", [bId, b.id])).toBe(1);
+
+    // same body as a truly unknown id: existence doesn't leak
+    const unknown = await del(a.token, "00000000-0000-4000-8000-000000000000");
+    expect(unknown.status).toBe(404);
+    expect(unknown.text).toBe(res.text);
+  });
+
+  it("malformed ids -> 404, never 400/500", async () => {
+    const user = await createUser();
+    for (const bad of ["not-a-uuid", "1%27%20OR%201%3D1", "123", "00000000-0000-0000-0000-00000000000z", "%2E%2E%2F%2E%2E%2Fetc"]) {
+      const res = await del(user.token, bad);
+      expect(res.status, bad).toBe(404);
+      expect(res.body, bad).toEqual({ error: "document not found" });
+    }
+  });
+
+  it("file already missing on disk -> still 204 (a failed delete can be retried)", async () => {
+    const user = await createUser();
+    const id = await uploadOne(user.token);
+    await removeDir(path.join(uploadsDir, user.id));
+    expect((await del(user.token, id)).status).toBe(204);
+    expect(await count("documents WHERE id = $1", [id])).toBe(0);
+  });
+
+  it("never unlinks outside uploadsDir, even if storage_path in the DB were tampered with", async () => {
+    const user = await createUser();
+    const id = await uploadOne(user.token);
+    const decoyName = `ragapp-decoy-${id}.pdf`;
+    const decoy = path.join(uploadsDir, "..", decoyName);
+    await writeFile(decoy, PDF);
+    try {
+      await pool.query("UPDATE documents SET storage_path = $1 WHERE id = $2 AND user_id = $3", [`../${decoyName}`, id, user.id]);
+      const res = await del(user.token, id);
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ error: "internal error" });
+      expect(await exists(decoy)).toBe(true);
+      expect(await count("documents WHERE id = $1", [id])).toBe(1); // row kept, nothing half-done
+    } finally {
+      await removeDir(decoy);
+    }
   });
 });
 
