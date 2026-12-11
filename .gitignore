@@ -3,3 +3,5 @@ node_modules
 dist
 backend/uploads
 backend/.model-cache
+.DS_Store
+.claude/settings.local.json
