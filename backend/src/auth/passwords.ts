@@ -13,6 +13,11 @@ export function normalizePassword(password: string): string {
   return password.normalize("NFC");
 }
 
+/** Length in Unicode code points (what a user counts as characters), not UTF-16 units: "😀" is 1, not 2. */
+export function passwordCodePoints(password: string): number {
+  return [...password].length;
+}
+
 export function passwordByteLength(password: string): number {
   return Buffer.byteLength(password, "utf8");
 }

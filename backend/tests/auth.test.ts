@@ -81,6 +81,13 @@ describe("POST /auth/register", () => {
       ["73 ASCII bytes", "a".repeat(73), 400],
       ["25 x € (25 chars, 75 bytes)", "€".repeat(25), 400],
       ["24 x € (24 chars, 72 bytes)", "€".repeat(24), 201],
+      // emoji are 1 code point but 2 UTF-16 units and 4 UTF-8 bytes
+      ["4 emoji (4 chars, 8 UTF-16 units)", "😀".repeat(4), 400],
+      ["7 emoji (7 chars, 14 UTF-16 units)", "😀".repeat(7), 400],
+      ["8 emoji (8 chars, 32 bytes)", "😀".repeat(8), 201],
+      ["19 emoji (19 chars, 76 bytes)", "😀".repeat(19), 400],
+      // NFC first: 7 decomposed é (14 code points) normalize to 7 composed é (7 code points)
+      ["7 decomposed é (14 code points -> 7 after NFC)", "é".repeat(7), 400],
     ];
     for (const [name, password, status] of cases) {
       it(`${name} -> ${status}`, async () => {
