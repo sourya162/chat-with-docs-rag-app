@@ -3,13 +3,16 @@ import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { MAX_TEXT_ITEMS_PER_PAGE } from "../src/config.js";
 import { IngestError } from "../src/ingest/errors.js";
-import { type Block, edgeLineKeys, itemsToBlocks, repeatedKeys } from "../src/ingest/layout.js";
+import { loadBgeTokenizer } from "../src/embedding/bge.js";
+import { chunkPage } from "../src/ingest/chunker.js";
+import { type Block, type TableCarry, edgeLineKeys, itemsToBlocks, layoutPage, repeatedKeys } from "../src/ingest/layout.js";
 import { type PageText, type PositionedText, openPdf } from "../src/ingest/pdf.js";
 import {
   BIG_TABLE_HEADER,
   CROSS_REFERENCE,
   FIRST_HEADER,
   FIRST_ROWS,
+  DIFFERENT_HEADER,
   KEYED_CAPTION,
   KEYED_HEADER,
   KEYED_PAGE1_ROWS,
@@ -71,14 +74,19 @@ import {
   yearHeaderPdf,
 } from "./fixtures/pdfs.js";
 
-/** Same two passes as ingestion: running-line keys of every page first, then layout. */
+/** Same two passes as ingestion: running-line keys of every page first, then layout (carry threaded page to page). */
 async function pagesOf(bytes: Buffer): Promise<Block[][]> {
   const pdf = await openPdf(new Uint8Array(bytes));
   try {
     const texts: PageText[] = [];
     for (let p = 1; p <= pdf.numPages; p++) texts.push(await pdf.pageText(p));
     const running = repeatedKeys(texts.map(edgeLineKeys));
-    return texts.map((t) => itemsToBlocks(t.items, { bottom: t.bottom, top: t.top, running }));
+    let carry: TableCarry | undefined;
+    return texts.map((t) => {
+      const laid = layoutPage(t.items, { bottom: t.bottom, top: t.top, running }, carry);
+      carry = laid.carry;
+      return laid.blocks;
+    });
   } finally {
     await pdf.close();
   }
@@ -293,6 +301,70 @@ describe("keyed tables (first column 1, 2, 3, ...)", () => {
     const order = ["J1a", "J1b", "J2", "J3", "J4a", "J4b", "J5", "J6", "J7a", "J7b"].map((m) => all.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
+describe("a table continued on the next page", () => {
+  it("with the same header repeated: the header is kept once (not as a row), the caption carries over", async () => {
+    const [, page2] = await pagesOf(await keyedTablePdf("repeat"));
+    const found = tables(page2 ?? []);
+    expect(found[0]?.header).toEqual(KEYED_HEADER);
+    expect(found[0]?.caption).toBe(KEYED_CAPTION);
+    expect(found[0]?.rows.some((r) => r[0] === "Item No." || r[1] === "Subject")).toBe(false);
+  });
+
+  it("with no header: it inherits the previous page's header and caption; the cut-off line is a data row", async () => {
+    const [, page2] = await pagesOf(await keyedTablePdf("none"));
+    const found = tables(page2 ?? []);
+    expect(found[0]?.header).toEqual(KEYED_HEADER);
+    expect(found[0]?.caption).toBe(KEYED_CAPTION);
+    expect(found[0]?.rows[0]).toEqual(["", "", keyedRows()[KEYED_PAGE1_ROWS - 1]?.result[1], ""]);
+    expect(found[0]?.rows).toHaveLength(40 - KEYED_PAGE1_ROWS + 1);
+  });
+
+  it("with a header of its own: a new table, it inherits nothing", async () => {
+    const [, page2] = await pagesOf(await keyedTablePdf("different"));
+    const found = tables(page2 ?? []);
+    expect(found[0]?.header).toEqual(DIFFERENT_HEADER);
+    expect(found[0]?.caption).toBeUndefined();
+  });
+
+  it("numbering that starts again (1 after 22): a new table, it inherits nothing", async () => {
+    const [, page2] = await pagesOf(await keyedTablePdf("none", true));
+    const found = tables(page2 ?? []);
+    expect(found[0]?.header).not.toEqual(KEYED_HEADER);
+    expect(found[0]?.caption).toBeUndefined();
+  });
+
+  it("a different column count, or prose before the table, inherits nothing; a page ending in prose passes nothing on", async () => {
+    const carry: TableCarry = { header: ["A", "B", "C", "D"], caption: "Carried" };
+    const threeCols = [
+      ...at(600, [[57, "Alpha"], [200, "1.5"], [300, "2.5"]]),
+      ...at(586, [[57, "Beta"], [200, "3.5"], [300, "4.5"]]),
+      ...at(572, [[57, "Gamma"], [200, "5.5"], [300, "6.5"]]),
+    ];
+    const laid = layoutPage(threeCols, undefined, carry);
+    expect(tables(laid.blocks)[0]?.header).toEqual(["", "", ""]);
+    expect(tables(laid.blocks)[0]?.caption).toBeUndefined();
+    expect(laid.carry?.header).toEqual(["", "", ""]); // ends in a table: passed on as is
+
+    const fourCols = [...at(600, [[57, "Intro text for the page."]]), ...at(560, [[57, "Alpha"], [200, "1.5"], [300, "2.5"], [400, "x"]]), ...at(546, [[57, "Beta"], [200, "3.5"], [300, "4.5"], [400, "y"]]), ...at(532, [[57, "Gamma"], [200, "5.5"], [300, "6.5"], [400, "z"]]), ...at(500, [[57, "Closing words."]])];
+    const afterProse = layoutPage(fourCols, undefined, carry);
+    expect(tables(afterProse.blocks)[0]?.caption).toBeUndefined();
+    expect(tables(afterProse.blocks)[0]?.header).toEqual(["", "", "", ""]);
+    expect(afterProse.carry).toBeUndefined();
+  });
+
+  it("every chunk of the table, on both pages, starts with the caption and the header", async () => {
+    const tok = await loadBgeTokenizer();
+    const pages = await pagesOf(await keyedTablePdf("repeat"));
+    const chunks = pages.flatMap((blocks, i) => chunkPage(blocks, i + 1, tok, { maxTokens: 120, overlapTokens: 10 }).chunks);
+    const tableChunks = chunks.filter((c) => c.kind === "table");
+    expect(tableChunks.length).toBeGreaterThanOrEqual(6); // really split, on both pages
+    expect(new Set(tableChunks.map((c) => c.pageNumber))).toEqual(new Set([1, 2]));
+    for (const c of tableChunks) expect(c.content.startsWith(`Table: ${KEYED_CAPTION}\n| ${KEYED_HEADER.join(" | ")} |`)).toBe(true);
+    const all = tableChunks.map((c) => c.content).join("\n");
+    for (let n = 1; n <= 40; n++) expect(all).toContain(`| ${n} |`);
   });
 });
 

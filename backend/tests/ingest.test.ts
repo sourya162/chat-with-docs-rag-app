@@ -17,7 +17,10 @@ import { type IngestJob, IngestionQueue } from "../src/ingest/queue.js";
 import { createFakeEmbedder, fakeVector } from "./fakeEmbedder.js";
 import {
   BIG_TABLE_HEADER,
+  KEYED_CAPTION,
+  KEYED_HEADER,
   brokenPageTreePdf,
+  keyedTablePdf,
   TABLE_HEADER,
   TABLE_ROWS,
   bigTablePdf,
@@ -217,6 +220,19 @@ describe("ingestion: success", () => {
     }
     for (const row of bigTableRows(80)) {
       expect(chunks.filter((c) => c.content.split("\n").includes(markdownRow(row)))).toHaveLength(1);
+    }
+  });
+
+  it("a table continued on page 2 without a header: page 2's table chunks carry page 1's caption + header", async () => {
+    const user = await createUser();
+    const id = await upload(user.token, await keyedTablePdf("none"), "keyed.pdf");
+    await queue.whenIdle();
+    expect((await docState(id))?.status).toBe("ready");
+    const onPage2 = (await chunksOf(id)).filter((c) => c.page_number === 2);
+    expect(onPage2.length).toBeGreaterThan(0);
+    for (const c of onPage2) {
+      expect(c.kind).toBe("table");
+      expect(c.content.startsWith(`${markdownHeader(KEYED_HEADER, KEYED_CAPTION)}\n`)).toBe(true);
     }
   });
 

@@ -1,7 +1,11 @@
-// Positioned text -> lines -> cells -> blocks (prose paragraphs and tables), for ONE page.
+// Positioned text -> lines -> cells -> blocks (prose paragraphs and tables), for ONE page (layoutPage
+// hands the page's last table to the next page, see there).
 //
-// Tables: a run of consecutive lines with >= 2 cells (a one-cell line between two such lines joins it,
-// e.g. a section label). The run's column anchors are the x-ranges of its most common row shape,
+// Visual rows: a one-cell line within 0.7 em of a multi-cell line is a fragment of a vertically centred
+// wrapped cell and joins it (mergeInterleaved).
+//
+// Tables: a run of consecutive lines with >= 2 cells (up to 3 one-cell lines between two such lines join
+// it: section labels, wrapped cells). The run's column anchors are the x-ranges of its most common row shape,
 // merged where they overlap (the empty "gutters" between them separate columns), so left-, right- and
 // centre-aligned cells all work. A line with a cell straddling a gutter, or lying outside the table,
 // doesn't align: it ends the table and stays prose (footers, notes). A table needs >= 3 multi-cell
@@ -11,7 +15,8 @@
 // Header: the leading rows with no numeric-like cell, merged top to bottom per column (wrapped
 // headers). Aligned header fragments directly above the table join it. A table that starts with
 // numbers gets an empty header, never a promoted data row. A table with no numbers: first row.
-// Caption: the line directly above the table (<= 120 chars), so a split piece knows what it is.
+// Keyed tables (first column 1, 2, 3 or ids): rows are cut at the largest gap between keys; see asKeyedTable.
+// Caption: a short standalone line just above the table (<= 120 chars), so a split piece knows what it is.
 //
 // Page furniture is removed first: "Page N of M" in edge lines, and running headers/footers (a text-only line
 // near the top/bottom edge that repeats on 2+ pages, found by a first pass over all pages).
@@ -58,7 +63,32 @@ export interface PageContext {
   running: ReadonlySet<string>;
 }
 
+/** The last table of a page, for the next page: a table continued there inherits its header + caption. */
+export interface TableCarry {
+  header: string[];
+  caption?: string;
+  /** last key, if the table is keyed */
+  lastKey?: string;
+}
+
 export function itemsToBlocks(items: PositionedText[], context?: PageContext): Block[] {
+  return layoutPage(items, context).blocks;
+}
+
+/**
+ * One page. `carry` = the previous page's carry. Its last table is continued here if this page STARTS with a
+ * table (nothing but furniture above it) with the same number of columns (and a first key after the last
+ * one) that has no header of its own: none, the same header repeated (kept once, as the header, never as a
+ * row), or only keyless lines (a cell cut off by the page break: data rows). It then gets the previous
+ * header and caption, so every piece of it says what it is. The returned carry is set if the page ENDS with
+ * a table.
+ */
+export function layoutPage(
+  items: PositionedText[],
+  context?: PageContext,
+  carry?: TableCarry,
+): { blocks: Block[]; carry: TableCarry | undefined } {
+  const tableInfo = new Map<Block, TableInfo>();
   const lines = mergeInterleaved(removeFurniture(toLines(items), context));
   const blocks: Block[] = [];
   let pendingText: Line[] = [];
@@ -85,6 +115,7 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
         pendingText.splice(pendingText.length - table.claimedAbove);
         flushText();
         blocks.push(table.block);
+        tableInfo.set(table.block, table.info);
       } else if (piece.bands) {
         pendingText.push(...readColumnByColumn(piece.lines));
       } else {
@@ -94,7 +125,36 @@ export function itemsToBlocks(items: PositionedText[], context?: PageContext): B
     i = j;
   }
   flushText();
-  return blocks;
+
+  const first = blocks[0];
+  const firstInfo = first ? tableInfo.get(first) : undefined;
+  if (carry && first?.kind === "table" && firstInfo) continueTable(first, firstInfo, carry);
+  const last = blocks[blocks.length - 1];
+  const lastInfo = last ? tableInfo.get(last) : undefined;
+  let next: TableCarry | undefined;
+  if (last?.kind === "table" && lastInfo) {
+    next = { header: last.header };
+    if (last.caption) next.caption = last.caption;
+    if (lastInfo.lastKey) next.lastKey = lastInfo.lastKey;
+  }
+  return { blocks, carry: next };
+}
+
+const sameCells = (a: string[], b: string[]): boolean =>
+  a.length === b.length && a.every((c, i) => c.replace(/\s+/g, " ").trim().toLowerCase() === (b[i] ?? "").replace(/\s+/g, " ").trim().toLowerCase());
+
+function continueTable(block: Extract<Block, { kind: "table" }>, info: TableInfo, carry: TableCarry): void {
+  if (block.header.length !== carry.header.length) return;
+  const firstKey = intKey(info.firstKey ?? "");
+  const lastKey = intKey(carry.lastKey ?? "");
+  if (firstKey !== null && lastKey !== null && firstKey <= lastKey) return; // numbering restarts: a new table
+  const repeated = sameCells(block.header, carry.header);
+  const none = block.header.every((c) => c === "");
+  const cutOff = info.keyed && info.headerRows.length > 0 && info.headerRows.every((r) => (r[0] ?? "") === "");
+  if (!repeated && !none && !cutOff) return; // a header of its own: a new table
+  if (cutOff && !repeated) block.rows.unshift(block.header); // lines of the previous page's last row: data
+  block.header = [...carry.header];
+  if (!block.caption && carry.caption) block.caption = carry.caption;
 }
 
 // ---------- lines and cells ----------

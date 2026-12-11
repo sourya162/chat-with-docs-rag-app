@@ -18,7 +18,7 @@ import { isErrno, resolveInside, unlinkIfExists } from "../documents/storage.js"
 import type { EmbeddingModels } from "../embedding/types.js";
 import { type Chunk, chunkPage } from "./chunker.js";
 import { INGEST_REASONS, IngestError, type IngestReason } from "./errors.js";
-import { edgeLineKeys, itemsToBlocks, repeatedKeys } from "./layout.js";
+import { type TableCarry, edgeLineKeys, layoutPage, repeatedKeys } from "./layout.js";
 import { type PdfHandle, openPdf } from "./pdf.js";
 import type { IngestJob } from "./queue.js";
 
@@ -144,9 +144,12 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
     let chunkIndex = 0;
     let tableChunks = 0;
     let tableRowSplits = 0;
+    let carry: TableCarry | undefined; // a table running on from the previous page (one header + caption)
     for (let page = 1; page <= pdf.numPages; page++) {
       const { items, bottom, top } = await deadline.race(pdf.pageText(page));
-      const blocks = itemsToBlocks(items, { bottom, top, running });
+      const laid = layoutPage(items, { bottom, top, running }, carry);
+      carry = laid.carry;
+      const blocks = laid.blocks;
       const result = chunkPage(blocks, page, tokenizer);
       if (chunkIndex + result.chunks.length > limits.maxChunks) throw new IngestError("tooMuchText");
       tableRowSplits += result.tableRowSplits;
