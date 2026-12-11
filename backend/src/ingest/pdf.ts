@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { MAX_PAGES } from "../config.js";
+import { MAX_PAGES, MAX_TEXT_ITEMS_PER_PAGE } from "../config.js";
 import { IngestError } from "./errors.js";
 
 /** A run of text with its position (PDF user space: origin bottom-left, y grows upwards). */
@@ -60,6 +60,8 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
       const page = await doc.getPage(pageNumber);
       try {
         const content = await page.getTextContent();
+        // Refuse before layout: its cost grows with the item count, and an adversarial page can have 100k+.
+        if (content.items.length > MAX_TEXT_ITEMS_PER_PAGE) throw new IngestError("tooComplex");
         const items: PositionedText[] = [];
         for (const item of content.items) {
           if (!("str" in item) || item.str.trim() === "") continue;

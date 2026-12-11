@@ -42,6 +42,12 @@ export const CHUNK_MAX_TOKENS = 400;
 export const OVERLAP_TOKENS = 50;
 /** PDFs with more pages end in status 'error'. */
 export const MAX_PAGES = 300;
+/** Text items pdfjs returns for one page. Dense real pages have a few thousand; more is refused (layout cost). */
+export const MAX_TEXT_ITEMS_PER_PAGE = 20_000;
+/** Chunks per document (300 dense pages ~ 3,000). More is refused rather than embedded for minutes. */
+export const MAX_CHUNKS_PER_DOCUMENT = 5_000;
+/** Wall-clock budget for one ingestion job; checked between steps and raced against every awaited step. */
+export const JOB_DEADLINE_MS = 15 * 60_000;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];

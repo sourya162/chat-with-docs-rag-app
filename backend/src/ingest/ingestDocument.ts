@@ -5,6 +5,7 @@
 // Memory: one page's text and chunks at a time.
 import { readFile } from "node:fs/promises";
 import type pg from "pg";
+import { JOB_DEADLINE_MS, MAX_CHUNKS_PER_DOCUMENT } from "../config.js";
 import {
   type ChunkRow,
   deleteChunksForDocument,
@@ -33,6 +34,41 @@ export interface IngestDeps {
   uploadsDir: string;
   /** Called inside the job, so a model that can't load (e.g. no network on first run) ends in 'error', not stuck. */
   loadModels: () => Promise<IngestModels>;
+  /** Defaults come from config.ts; tests shrink them. */
+  limits?: Partial<IngestLimits>;
+}
+
+export interface IngestLimits {
+  maxChunks: number;
+  deadlineMs: number;
+}
+
+/**
+ * Job deadline. check() runs between steps; race() bounds each awaited NON-DB step (model load, file read,
+ * pdf open, page text, embedding). DB writes are never raced: an abandoned INSERT could still commit after
+ * cleanup. It cannot interrupt synchronous code (layout, chunking): those are bounded by input caps instead.
+ */
+class Deadline {
+  private readonly at: number;
+  constructor(ms: number) {
+    this.at = Date.now() + ms;
+  }
+  check(): void {
+    if (Date.now() >= this.at) throw new IngestError("timeout");
+  }
+  async race<T>(work: Promise<T>): Promise<T> {
+    this.check();
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new IngestError("timeout")), Math.max(0, this.at - Date.now()));
+    });
+    work.catch(() => undefined); // if we stop waiting, a later rejection must not become unhandled
+    try {
+      return await Promise.race([work, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
 
 export type IngestOutcome =
@@ -60,6 +96,8 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
   const { pool, uploadsDir } = deps;
   const { documentId, userId } = job;
   const started = Date.now();
+  const limits: IngestLimits = { maxChunks: MAX_CHUNKS_PER_DOCUMENT, deadlineMs: JOB_DEADLINE_MS, ...deps.limits };
+  const deadline = new Deadline(limits.deadlineMs);
 
   const doc = await getDocumentForIngestion(pool, userId, documentId);
   if (!doc) {
@@ -68,27 +106,31 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
   }
 
   let pdf: PdfHandle | null = null;
+  let opening: Promise<PdfHandle> | null = null;
   try {
-    const { tokenizer, embedder } = await deps.loadModels();
+    const { tokenizer, embedder } = await deadline.race(deps.loadModels());
     let bytes: Buffer;
     try {
-      bytes = await readFile(resolveInside(uploadsDir, doc.storagePath));
+      bytes = await deadline.race(readFile(resolveInside(uploadsDir, doc.storagePath)));
     } catch (err) {
       if (isErrno(err, "ENOENT")) throw new IngestError("unreadable"); // file gone (delete in progress, or lost)
       throw err;
     }
-    pdf = await openPdf(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    opening = openPdf(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    pdf = await deadline.race(opening);
 
     let chunkIndex = 0;
     let tableChunks = 0;
     let tableRowSplits = 0;
     for (let page = 1; page <= pdf.numPages; page++) {
-      const blocks = itemsToBlocks(await pdf.pageText(page));
+      const blocks = itemsToBlocks(await deadline.race(pdf.pageText(page)));
       const result = chunkPage(blocks, page, tokenizer);
+      if (chunkIndex + result.chunks.length > limits.maxChunks) throw new IngestError("tooMuchText");
       tableRowSplits += result.tableRowSplits;
       for (let i = 0; i < result.chunks.length; i += EMBED_BATCH_SIZE) {
         const batch: Chunk[] = result.chunks.slice(i, i + EMBED_BATCH_SIZE);
-        const vectors = await embedder.embed(batch.map((c) => c.content));
+        const vectors = await deadline.race(embedder.embed(batch.map((c) => c.content)));
+        deadline.check(); // never start a DB write after the deadline
         const rows: ChunkRow[] = batch.map((c, k) => ({ ...c, chunkIndex: chunkIndex + k, embedding: vectors[k] ?? [] }));
         try {
           await insertChunks(pool, userId, documentId, rows);
@@ -101,6 +143,7 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
       }
     }
     if (chunkIndex === 0) throw new IngestError("noText");
+    deadline.check();
 
     const swap = await swapInReadyVersion(pool, userId, documentId, pdf.numPages);
     if (!swap.swapped) throw new DocumentGone();
@@ -131,6 +174,7 @@ export async function ingestDocument(deps: IngestDeps, job: IngestJob): Promise<
     console.log(`[ingest] ${documentId} error: reason=${reason} ms=${Date.now() - started}`);
     return { status: "error", reason };
   } finally {
-    await pdf?.close().catch(() => undefined);
+    if (pdf) await pdf.close().catch(() => undefined);
+    else if (opening) void opening.then((late) => late.close(), () => undefined); // open outlived the deadline
   }
 }

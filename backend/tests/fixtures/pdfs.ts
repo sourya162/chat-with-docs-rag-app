@@ -129,6 +129,27 @@ export function longProsePdf(lines = 60): Promise<Buffer> {
   });
 }
 
+// ---------- adversarial ----------
+/**
+ * `count` single-character text items on `lines` lines (2: too few rows for a table, so the column-by-column reader runs), each its own cell (gap > cell gap), shifted per
+ * line so no two lines share a column: ~count columns. pdfjs drops text outside the page box, so the
+ * page is made as wide as the text. The old column-by-column reader was O(columns x lines x cells) here.
+ */
+export function scatteredCharsPdf(count: number, lines = 2): Promise<Buffer> {
+  const width = Math.ceil(count / lines) * 10 + 100;
+  return render(
+    (doc) => {
+      doc.fontSize(4);
+      for (let i = 0; i < count; i++) {
+        const line = i % lines;
+        const x = 20 + Math.floor(i / lines) * 10 + line * 3;
+        doc.text(String.fromCharCode(97 + (i % 26)), x, 100 + line * 8, { lineBreak: false });
+      }
+    },
+    { size: [width, 300], margin: 0 },
+  );
+}
+
 // ---------- failure cases ----------
 /** Like a scanned page: drawing only, no text layer. */
 export function scannedPdf(): Promise<Buffer> {

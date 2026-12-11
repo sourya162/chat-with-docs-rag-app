@@ -26,6 +26,7 @@ import {
   manyPagesPdf,
   multiPagePdf,
   scannedPdf,
+  scatteredCharsPdf,
   tablePdf,
 } from "./fixtures/pdfs.js";
 import { TEST_AUTH, type TestApp, listFiles, makeUploadsDir, multipart, removeDir, request, startTestApp } from "./helpers.js";
@@ -554,5 +555,57 @@ describe("restart recovery", () => {
     expect(await chunksOf(ready)).toEqual(readyChunks);
     expect((await docState(failed))?.error_message).toBe(INGEST_REASONS.password);
     expect(await recoverInterruptedDocuments(pool, INGEST_REASONS.interrupted)).toBe(0);
+  });
+});
+
+describe("resource limits", () => {
+  it("crafted PDF, 19,000 single-character items at wide spacing: finishes (vitest timeout 10 s), cleanly", { timeout: 10_000 }, async () => {
+    const user = await createUser();
+    const id = await upload(user.token, await scatteredCharsPdf(19_000), "scattered.pdf");
+    await queue.whenIdle();
+    const state = await docState(id);
+    expect(state?.status === "ready" || state?.status === "error").toBe(true);
+    for (const c of await chunksOf(id)) expect(c.token_count).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+    if (state?.status === "error") expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("crafted PDF over the per-page item cap -> 'page too complex', no chunks", { timeout: 10_000 }, async () => {
+    const user = await createUser();
+    const id = await upload(user.token, await scatteredCharsPdf(25_000), "too-many-items.pdf");
+    await queue.whenIdle();
+    expect(await docState(id)).toEqual({ status: "error", error_message: INGEST_REASONS.tooComplex, page_count: null });
+    expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("more chunks than the document cap -> 'too much text', partial chunks deleted", async () => {
+    const user = await createUser();
+    const id = await processingDoc(user.id, "long.pdf", await multiPagePdf(3));
+    const outcome = await ingestDocument({ ...ingestDeps(), limits: { maxChunks: 2 } }, { documentId: id, userId: user.id });
+    expect(outcome).toEqual({ status: "error", reason: "tooMuchText" });
+    expect(await docState(id)).toEqual({ status: "error", error_message: INGEST_REASONS.tooMuchText, page_count: null });
+    expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("deadline: an embedder that never answers -> 'took too long', partial chunks deleted, no late writes", async () => {
+    const hung = deferred();
+    embedder = createFakeEmbedder(async (call) => {
+      if (call === 1) await hung.promise; // page 1 stored, page 2 hangs forever
+    });
+    const user = await createUser();
+    const id = await processingDoc(user.id, "slow.pdf", await multiPagePdf(3));
+    const outcome = await ingestDocument({ ...ingestDeps(), limits: { deadlineMs: 300 } }, { documentId: id, userId: user.id });
+    expect(outcome).toEqual({ status: "error", reason: "timeout" });
+    hung.resolve(); // the abandoned embed finishes now: nothing may be written after cleanup
+    await new Promise((r) => setImmediate(r));
+    expect(await docState(id)).toEqual({ status: "error", error_message: INGEST_REASONS.timeout, page_count: null });
+    expect(await chunksOf(id)).toEqual([]);
+  });
+
+  it("deadline: a model load that never finishes -> 'took too long', not stuck in processing", async () => {
+    const user = await createUser();
+    const id = await processingDoc(user.id, "noload.pdf", await multiPagePdf(1));
+    const deps: IngestDeps = { ...ingestDeps(), loadModels: () => new Promise(() => undefined), limits: { deadlineMs: 100 } };
+    expect(await ingestDocument(deps, { documentId: id, userId: user.id })).toEqual({ status: "error", reason: "timeout" });
+    expect((await docState(id))?.status).toBe("error");
   });
 });

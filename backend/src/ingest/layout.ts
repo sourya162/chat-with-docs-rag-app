@@ -29,6 +29,7 @@ interface Column {
 }
 
 const MIN_TABLE_ROWS = 3;
+const MAX_TABLE_COLUMNS = 40;
 const MIN_SHORT_CELL_RATIO = 0.6;
 const SHORT_CELL_MAX_WORDS = 4;
 const NUMERIC_CELL = /^[\s\d.,:%$€£¥+\-–()/]+$/;
@@ -124,9 +125,21 @@ function columnsOf(lines: Line[]): Column[] {
   return cols;
 }
 
+/** Binary search: cols are sorted by left and don't overlap. O(log columns). */
 function columnIndex(cols: Column[], cell: Cell): number {
-  const i = cols.findIndex((c) => cell.x >= c.left - 1 && cell.x <= c.right + 1);
-  return i === -1 ? 0 : i;
+  let lo = 0;
+  let hi = cols.length - 1;
+  let found = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((cols[mid]?.left ?? 0) - 1 <= cell.x) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found; // every cell built the columns, so it lies inside cols[found]
 }
 
 function placeInColumns(cols: Column[], line: Line): string[] {
@@ -145,7 +158,8 @@ function isShortCell(text: string): boolean {
 function asTable(run: Line[]): Block | null {
   if (run.length < MIN_TABLE_ROWS) return null;
   const cols = columnsOf(run);
-  if (cols.length < 2) return null;
+  // Real tables have a handful of columns; thousands means scattered text (and rows of that width cost lines x columns).
+  if (cols.length < 2 || cols.length > MAX_TABLE_COLUMNS) return null;
   const rows = run.map((line) => placeInColumns(cols, line));
   if (rows.some((r) => r.filter((c) => c !== "").length < 2)) return null;
   const cells = rows.flat().filter((c) => c !== "");
@@ -155,14 +169,25 @@ function asTable(run: Line[]): Block | null {
   return header ? { kind: "table", header, rows: body } : null;
 }
 
-/** Not a table: probably a multi-column layout. Read each column top to bottom, left column first. */
+/** Not a table: probably a multi-column layout. Read each column top to bottom, left column first. O(cells log columns). */
 function readColumnByColumn(run: Line[]): Line[] {
   const cols = columnsOf(run);
+  // bucket[ci] = that column's text per line, in line order; each cell is visited once
+  const buckets: Array<Array<{ line: Line; texts: string[] }>> = cols.map(() => []);
+  for (const line of run) {
+    for (const cell of line.cells) {
+      const bucket = buckets[columnIndex(cols, cell)];
+      if (!bucket) continue;
+      const last = bucket[bucket.length - 1];
+      if (last && last.line === line) last.texts.push(cell.text);
+      else bucket.push({ line, texts: [cell.text] });
+    }
+  }
   const out: Line[] = [];
-  cols.forEach((_, ci) => {
-    for (const line of run) {
-      const text = line.cells.filter((c) => columnIndex(cols, c) === ci).map((c) => c.text).join(" ");
-      if (text) out.push({ y: line.y, size: line.size, cells: [{ x: cols[ci]?.left ?? 0, right: cols[ci]?.right ?? 0, text }] });
+  buckets.forEach((bucket, ci) => {
+    const col = cols[ci];
+    for (const { line, texts } of bucket) {
+      out.push({ y: line.y, size: line.size, cells: [{ x: col?.left ?? 0, right: col?.right ?? 0, text: texts.join(" ") }] });
     }
   });
   return out;

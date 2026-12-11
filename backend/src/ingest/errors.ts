@@ -5,6 +5,9 @@ export const INGEST_REASONS = {
   password: "password-protected PDF",
   tooManyPages: "too many pages (max 300)",
   unreadable: "could not read PDF",
+  tooComplex: "page too complex to read (too many text pieces)",
+  tooMuchText: "too much text (max 5000 chunks)",
+  timeout: "took too long to process",
   interrupted: "interrupted by a restart; upload again",
   failed: "processing failed",
 } as const;
