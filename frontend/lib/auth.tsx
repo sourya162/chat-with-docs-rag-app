@@ -48,7 +48,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     await api.login(email, password);
-    const user = await api.me();
+    let user: { email: string };
+    try {
+      user = await api.me();
+    } catch (err) {
+      // Never keep a token while the UI says "logged out" (a 401 already cleared it; 5xx/network didn't).
+      clearToken();
+      throw err;
+    }
     setState({ status: "authenticated", email: user.email });
   }, []);
 
