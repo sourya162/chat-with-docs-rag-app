@@ -329,6 +329,28 @@ describe("adversarial layout", () => {
     expect(text(result.blocks).replace(/\s/g, "").length).toBe(items.reduce((n, i) => n + i.str.trim().length, 0));
   });
 
+  it("19,990 one-cell header-like lines stacked right above a table: layout finishes within 5 s (worker-enforced), header capped at 3 lines, the rest kept as prose", { timeout: 15_000 }, async () => {
+    const n = 19_990;
+    const items: PositionedText[] = [];
+    // column-3 fragments, 5pt apart, each directly above the next; then a headerless 3-row numeric table
+    for (let i = 0; i < n; i++) items.push({ str: `frag${i}`, x: 300, y: 200_000 - i * 5, width: 12, height: 4 });
+    const tableTop = 200_000 - n * 5;
+    ["Alpha", "Beta", "Gamma"].forEach((name, r) => {
+      const y = tableTop - r * 5;
+      items.push({ str: name, x: 40, y, width: 20, height: 4 }, { str: `1${r}`, x: 200, y, width: 8, height: 4 }, { str: `2${r}`, x: 300, y, width: 8, height: 4 });
+    });
+    const result = await layoutInWorker(items, 5_000);
+    if ("timedOut" in result) throw new Error("layout did not finish within 5 s");
+    const found = tables(result.blocks);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.header).toEqual(["", "", `frag${n - 3} frag${n - 2} frag${n - 1}`]);
+    expect(found[0]?.rows).toHaveLength(3);
+    const prose = text(result.blocks);
+    expect(prose).toContain("frag0 ");
+    expect(prose).toContain(`frag${n - 4}`);
+    expect(prose).not.toContain(`frag${n - 3}`);
+  });
+
   it("a page over the item cap is refused before layout", { timeout: 10_000 }, async () => {
     const pdf = await openPdf(new Uint8Array(await scatteredCharsPdf(MAX_TEXT_ITEMS_PER_PAGE + 5_000)));
     try {

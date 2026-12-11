@@ -382,20 +382,21 @@ function asTable(lines: Line[], bands: Column[], above: readonly Line[]): TableB
   }
   const headerRows = rows.slice(0, headerEnd);
 
-  // header fragments directly above (e.g. the first line of a wrapped header, with one cell)
+  // header fragments directly above (e.g. the first line of a wrapped header, with one cell), capped
   const pitch = medianPitch(lines);
   let top = lines[0];
-  let claimedAbove = 0;
-  for (let k = above.length - 1; k >= 0 && top; k--) {
+  const claimed: string[][] = []; // bottom-up
+  for (let k = above.length - 1; k >= 0 && top && headerRows.length + claimed.length < MAX_HEADER_ROWS; k--) {
     const line = above[k];
     if (!line || !isDirectlyAbove(line, top, pitch)) break;
     if (line.cells.some((c) => isNumericLike(c.text)) || !isAligned(bands, line)) break;
     const row = placeInColumns(bands, line);
     if (isSectionRow(row)) break; // a lone first-column line above a table is a caption, not header
-    headerRows.unshift(row);
-    claimedAbove++;
+    claimed.push(row);
     top = line;
   }
+  const claimedAbove = claimed.length;
+  headerRows.unshift(...claimed.reverse());
   const header = bands.map((_, c) => headerRows.map((r) => r[c] ?? "").filter((t) => t !== "").join(" "));
   const block: Block = { kind: "table", header, rows: rows.slice(headerEnd) };
   const caption = captionAbove(above, above.length - 1 - claimedAbove, top, pitch);
